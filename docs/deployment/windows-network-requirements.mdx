@@ -1,0 +1,292 @@
+---
+title: "Windows Network Requirements"
+sidebarTitle: Windows Network
+icon: network
+description: The outbound connections AgenShield needs on Windows, for the installer and for enrolled devices — hosts, ports, certificate revocation hosts for allowlist-only networks, TLS inspection, and proxies.
+---
+
+This page lists the connections AgenShield itself makes on a Windows device:
+while the installer runs, typically from Intune or another management tool, and
+afterwards, while the device is enrolled. Use it to prepare firewall,
+web-filter, and TLS-inspection rules before a rollout.
+
+The AI agents that AgenShield governs make their own connections to their own
+services, as your organization's policy allows. Those are not listed here.
+
+## Summary
+
+- **Outbound HTTPS on TCP port 443** to the destinations below.
+- **Outbound HTTP on TCP port 80 to certificate authorities.** Windows checks
+  whether a certificate has been revoked over plain HTTP. On a network that
+  allows only listed destinations, also allow the hosts in
+  [Allowlist-only networks](#allowlist-only-networks).
+- **No inbound connections.** AgenShield opens no inbound ports. Its local
+  services listen only on the loopback interface, so no inbound firewall rule
+  is needed.
+- **Direct or transparent egress.** Explicit proxies are not supported; see
+  [Proxies](#proxies).
+
+## Destinations
+
+Allow outbound HTTPS (TCP 443) from the device to:
+
+| Host                                   | Used by                                                 | Purpose                                                                                                                       |
+| -------------------------------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `assets.frontegg.com`                  | Installer, background service, and tray app             | The release list and the signed installer, about 300 MB per device. Later, update checks, update downloads, and release notes |
+| Your organization's cloud host         | Background service                                      | Enrollment, your organization's policy, commands, and certificates. See [Find your cloud host](#find-your-cloud-host)         |
+| Your organization's sign-in host       | Browser and background service                          | Signing in, and keeping the signed-in user's session current. See [Find your sign-in host](#find-your-sign-in-host)           |
+| `cdn.frontegg.com`                     | Background service, and the sign-in page in the browser | Checking whether your organization's policy has changed, and the content of the sign-in page                                  |
+| `agen-telemetry.frontegg.com`          | Background service                                      | Device health and activity reporting                                                                                          |
+| Microsoft Intune endpoints, where used | Windows and Intune                                      | Delivering the installer app and configuration profiles. See [Microsoft Intune](#microsoft-intune)                            |
+
+DNS resolution of these hosts must also work from the device.
+
+The background service learns two of these hosts from your organization's
+cloud host: `agen-telemetry.frontegg.com`, and `cdn.frontegg.com` for the
+policy check. They are not built into the installed software, so they can
+change, and the table lists the current values. Blocking
+`agen-telemetry.frontegg.com` loses the health and activity reporting it
+carries. With `cdn.frontegg.com` blocked, the device still picks up policy
+changes by asking your cloud host directly, but the sign-in page loads its
+content from the same host, so users cannot sign in.
+
+These optional destinations serve links and release notes in the tray app.
+Blocking them does not affect protection, enrollment, or updates:
+
+| Host             | Used by  | Purpose                                                                                        |
+| ---------------- | -------- | ---------------------------------------------------------------------------------------------- |
+| `api.github.com` | Tray app | Release notes for an update, when `assets.frontegg.com` has none for that version              |
+| `github.com`     | Browser  | The tray app's links to the project's releases and issue tracker, opened in the user's browser |
+
+### Find your cloud host
+
+Your organization's cloud host is the host part of the **cloud URL** in your
+campaign. It is usually `<subdomain>.frontegg.com`, from a cloud URL such as
+`https://<subdomain>.frontegg.com/agenshield`, or your organization's custom
+sign-in domain. Allow the host; the path does not matter to a firewall.
+
+The cloud URL is shown with the campaign in the Frontegg Portal. On an enrolled
+device, `agenshield doctor` shows its host in the **control plane** row. On a
+device that has received the enrollment policy, read the URL in an
+administrator PowerShell session:
+
+```powershell
+(Get-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Frontegg\AgenShield' -Name CloudUrl).CloudUrl
+```
+
+<Warning>
+  Read only the `CloudUrl` value. The same key holds `CampaignToken`, your
+  campaign's enrollment token: never print, export, or share it.
+</Warning>
+
+### Find your sign-in host
+
+Your organization's sign-in host is the host of the page that opens in the
+browser when a user signs in from the tray app. It is often the same host as
+your cloud host, or another `frontegg.com` host, or your organization's custom
+sign-in domain. If your organization signs in through single sign-on, that page
+also sends the browser to your identity provider, which must be reachable as
+well.
+
+### The installer download
+
+The installer that your management tool runs is small. It downloads the signed
+AgenShield installer, about 300 MB, from `assets.frontegg.com` on each device
+when it runs, and verifies its checksum and signature before installing.
+Intune's Delivery Optimization does not cache or throttle this download,
+because the Intune app contains only the small installer. On a constrained
+network link, widen assignments in stages.
+
+Updates from the Frontegg Portal download the same way, from the same host.
+
+### Microsoft Intune
+
+The Intune service, the Intune Management Extension that runs Windows apps, and
+Windows' own device enrollment use Microsoft's endpoints. Microsoft publishes
+and maintains that list: see
+[Network endpoints for Microsoft Intune](https://learn.microsoft.com/en-us/intune/fundamentals/endpoints).
+
+## Allowlist-only networks
+
+On a network that allows outbound traffic only to listed destinations,
+allowing the HTTPS destinations above is not enough. When Windows checks a
+certificate, it downloads revocation information, certificate revocation lists
+(CRLs) and OCSP responses, and any issuer certificate it is missing. It does so
+over plain HTTP on TCP port 80, from hosts that the certificate authority names
+inside the certificate.
+
+When a firewall or proxy drops these requests, each check waits until it times
+out. Connections to allowed hosts then stall for 15 to 30 seconds and fail in
+programs that check revocation, such as `curl.exe` and Git for Windows, and
+signature checks slow down. Allowing the hosts below removes the wait.
+
+<Note>
+  Do not turn off certificate revocation checking, on devices or in tools, to
+  work around a blocked host. Allow the host instead: revocation checking is how
+  Windows refuses a certificate that its authority has withdrawn.
+</Note>
+
+### Certificate revocation hosts
+
+Allow outbound HTTP (TCP 80) from the device to:
+
+| Allow on TCP port 80                     | Certificate authority | Needed for                                                                                                                                        |
+| ---------------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `amazontrust.com` and its subdomains     | Amazon Trust Services | The certificates of every `frontegg.com` destination above: release downloads, your cloud and sign-in hosts, the policy check, and telemetry      |
+| `ssl.com` and its subdomains             | SSL.com               | The digital signature on the AgenShield installer, the installation script, and the programs it installs, and the time stamps on those signatures |
+| `crl.microsoft.com`, `www.microsoft.com` | Microsoft             | Microsoft's signature on the AgenShield driver package, and its time stamps                                                                       |
+| `ctldl.windowsupdate.com`                | Microsoft             | Root certificate updates. See [Root certificate updates](#root-certificate-updates)                                                               |
+
+Optional, for the [optional destinations](#destinations) only:
+
+| Allow on TCP port 80                                    | Certificate authority | Needed for                        |
+| ------------------------------------------------------- | --------------------- | --------------------------------- |
+| `sectigo.com` and `usertrust.com`, and their subdomains | Sectigo               | `github.com` and `api.github.com` |
+
+The current certificates name these hosts:
+
+- **Amazon Trust Services:** `ocsp.r2m01.amazontrust.com`,
+  `crl.r2m01.amazontrust.com`, `crt.r2m01.amazontrust.com`,
+  `ocsp.r2m04.amazontrust.com`, `crl.r2m04.amazontrust.com`,
+  `crt.r2m04.amazontrust.com`, `ocsp.rootca1.amazontrust.com`,
+  `crl.rootca1.amazontrust.com`, `crt.rootca1.amazontrust.com`,
+  `ocsp.rootg2.amazontrust.com`, `crl.rootg2.amazontrust.com`, and
+  `crt.rootg2.amazontrust.com`.
+- **SSL.com:** `ocsps.ssl.com`, `crls.ssl.com`, `cert.ssl.com`, and
+  `www.ssl.com`.
+- **Microsoft:** `crl.microsoft.com` and `www.microsoft.com`.
+- **Sectigo:** `ocsp.sectigo.com`, `crl.sectigo.com`, `crt.sectigo.com`,
+  `ocsp.usertrust.com`, and `crl.usertrust.com`.
+
+Allow whole domains rather than these exact hosts. A certificate authority can
+issue a renewed certificate from a different intermediate, and the hosts change
+with it: today `assets.frontegg.com` and `cdn.frontegg.com` already chain
+through different Amazon intermediates. Firewalls write "a domain and its
+subdomains" differently, for example `.amazontrust.com` or
+`*.amazontrust.com`; make sure your form matches hosts more than one level
+deep, such as `ocsp.r2m01.amazontrust.com`. These hosts are served from content
+delivery networks whose addresses change, so allow them by name, not by IP
+address.
+
+If your cloud host or sign-in host is a custom domain, its certificate can come
+from another authority. Check it as described in the next section.
+
+### Find the revocation hosts of a destination
+
+To list the revocation and issuer hosts of any HTTPS destination, and see
+whether the device can reach each of them, run this in a PowerShell session on
+the device. Replace the host name on the first line:
+
+```powershell
+$h = 'assets.frontegg.com'
+$tcp = [Net.Sockets.TcpClient]::new($h, 443)
+$tls = [Net.Security.SslStream]::new($tcp.GetStream(), $false, { $true })
+$tls.AuthenticateAsClient($h)
+$file = Join-Path $env:TEMP "$h.cer"
+[IO.File]::WriteAllBytes($file, $tls.RemoteCertificate.Export('Cert'))
+$tls.Dispose(); $tcp.Dispose()
+certutil -verify -urlfetch $file
+```
+
+The connection only reads the destination's certificate and sends no data. It
+accepts the certificate without checking it, so that the certificate can still
+be read when its chain cannot be completed, for example because an issuer
+download is blocked. `certutil` then does the actual check: it builds the
+certificate's chain and fetches every revocation and issuer address in it. Each
+address it could not fetch is reported as failed; allow its host on TCP port 80.
+
+### Root certificate updates
+
+Windows downloads trusted root certificates that it does not have yet from
+Windows Update, at `ctldl.windowsupdate.com` over HTTP port 80. The roots
+AgenShield's connections and signatures chain to are Amazon Root CA 1 (or
+Starfield Services Root Certificate Authority - G2), SSL.com EV Root
+Certification Authority RSA R2, SSL.com Root Certification Authority RSA, and
+Microsoft Root Certificate Authority 2010. If your devices cannot reach
+Windows Update, distribute the root certificates as Microsoft describes in
+[Configure trusted roots and disallowed certificates](https://learn.microsoft.com/en-us/windows-server/identity/ad-cs/configure-trusted-roots-disallowed-certificates).
+
+### Governed agents in enforce mode
+
+<Warning>
+  **Known limitation.** In enforce mode, a governed agent reaches only the
+  destinations its rules allow, and on Windows that includes the certificate
+  authority hosts its programs contact to check revocation. When a governed
+  agent, or a program it starts, connects over HTTPS to a destination its rules
+  allow, Windows checks that destination's certificate from inside the same
+  program. If the authority's revocation hosts are not also allowed for the
+  agent, the check is blocked and the HTTPS connection fails, although the
+  destination itself is allowed. `curl.exe` reports exit code 35 and
+  `CRYPT_E_REVOCATION_OFFLINE`. Allowing these hosts on your firewall does not
+  help, because the agent's own rules block them.
+</Warning>
+
+The failure appears in programs that check revocation, such as `curl.exe` and
+Git for Windows. It does not occur in monitor mode, where connections outside
+an agent's rules are recorded, not blocked.
+
+To work around it, add a **Network** grant to the agent's rule in the Frontegg
+Portal that allows the destination's revocation hosts on port 80, next to the
+grant that allows the destination itself. See
+[Policies](../configuration/policies.mdx). For example, the current certificates
+name:
+
+| Destination                    | Revocation hosts to allow on port 80                                                                |
+| ------------------------------ | --------------------------------------------------------------------------------------------------- |
+| `api.anthropic.com`            | `c.pki.goog` and `i.pki.goog`                                                                       |
+| `github.com`, `api.github.com` | `ocsp.sectigo.com`, `crl.sectigo.com`, `crt.sectigo.com`, `ocsp.usertrust.com`, `crl.usertrust.com` |
+
+For any other destination, list its hosts as described in
+[Find the revocation hosts of a destination](#find-the-revocation-hosts-of-a-destination).
+
+## TLS inspection
+
+AgenShield does not pin certificates. Its connections work through a
+TLS-inspecting proxy or firewall when the device trusts the inspection
+certificate authority, with two conditions:
+
+- **Trust the inspection root machine-wide.** AgenShield's background service
+  runs as the Windows system account, not as the signed-in user, and so does
+  the installer when Intune or another management tool runs it. Deliver the
+  inspection root to **Local Computer → Trusted Root Certification
+  Authorities**, for example with an Intune trusted certificate profile or
+  Group Policy. A root trusted only in a user's own certificate store is not
+  used: AgenShield's connections then fail with an untrusted certificate error.
+- **Pass content through unmodified.** The installer and update downloads are
+  verified against a checksum and a digital signature, and your organization's
+  policy is signed. Content that an inspection device modifies or truncates
+  fails verification and is refused: the installation stops, or the device
+  keeps its previous policy.
+
+Behind an inspection device, the certificates the device sees for inspected
+destinations are issued by your inspection certificate authority. Windows then
+checks the revocation hosts that authority names, if any, instead of the
+[certificate revocation hosts](#certificate-revocation-hosts) listed for those
+destinations. Signatures are not affected: the installer and the driver package
+still need their certificate authorities' hosts.
+
+We recommend excluding `assets.frontegg.com` from TLS inspection. Inspecting
+or scanning a 300 MB download on every device slows rollouts and can
+interrupt the transfer, and the installer is verified on the device anyway.
+
+## Proxies
+
+AgenShield needs direct outbound access to the destinations above, or access
+through a transparent proxy that needs no configuration on the device.
+
+Explicit proxies are not supported. The background service does not use the
+proxy settings configured in Windows: neither a fixed proxy, PAC file, or
+automatic proxy detection in Internet Options, nor the WinHTTP proxy. A network
+that allows web traffic only through an explicit proxy must allow these
+destinations directly.
+
+## Next
+
+<Columns cols={2}>
+  <Card title="Windows MDM deployment" icon="monitor-cog" href="../deployment/mdm/windows.mdx">
+    Enrollment policy, the signed installer, and verifying a device.
+  </Card>
+  <Card title="Microsoft Intune" icon="plug" href="../deployment/mdm/intune.mdx#windows-deployment">
+    The connected Intune path for Windows.
+  </Card>
+</Columns>

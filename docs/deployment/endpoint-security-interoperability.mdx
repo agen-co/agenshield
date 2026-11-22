@@ -5,13 +5,18 @@ icon: handshake
 description: Run AgenShield on Windows alongside an endpoint detection and response (EDR) or antivirus product — what AgenShield installs and starts, what it reads, how to exclude it narrowly, and how to recognize interference.
 ---
 
-AgenShield is a security product in its own right. On Windows its background
-service runs as **LocalSystem** and, as part of normal operation, starts
-Windows' own administration tools: Windows PowerShell with Base64-encoded
-scripts, the .NET C# compiler, and `certutil.exe`. Endpoint detection and
-response (EDR) products watch for exactly these building blocks, because
-attackers use them too. A product that judges the pattern alone can classify
-AgenShield's helpers as malicious, stop them, or quarantine AgenShield's files.
+AgenShield's Windows background service runs as **LocalSystem**. Routine checks
+of running agents, publisher signatures, signed-in users and device health run
+inside AgenShield's own signed programs, without starting PowerShell or a C#
+compiler. Installation, diagnostics and explicit agent-protection setup can
+still start Windows administration tools, as listed below.
+
+<Note>
+  This page describes the Windows update that replaces PowerShell-based host
+  checks. Older releases use long-lived PowerShell sessions and can show the
+  legacy warnings described under [Symptoms](#symptoms). Check the installed
+  version before comparing a device's process tree with this page.
+</Note>
 
 This page tells your security team what to expect, so that it can recognize
 AgenShield's activity and exclude it **narrowly**. It is general guidance that
@@ -80,35 +85,29 @@ organization's campaign.
 
 ## What AgenShield starts, and why
 
-AgenShield does not ship its own copies of Windows tools. It starts the ones in
-Windows. Long-lived PowerShell sessions do most of the routine work, so a
-healthy device shows a few long-running `powershell.exe` processes under
-`agenshield-daemon.exe`, not a new one for every check. Some sessions close
-after a period without use and start again when next needed. A few checks start
-a short-lived PowerShell instead, as listed below.
+AgenShield uses Windows' installed tools; it does not ship substitute copies.
+Routine host checks start no `powershell.exe`, `cmd.exe`, `csc.exe`,
+`cvtres.exe` or `whoami.exe`.
 
-| Purpose                                                                                                                                                                                          | Programs started                                                                                                 | Started by                                                                 | When                                                                                                                                                              |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Process inventory.** Finds the AI agents running on the device                                                                                                                                 | `powershell.exe`                                                                                                 | `agenshield-daemon.exe`                                                    | One long-lived session; closes after a minute without use                                                                                                         |
-| **Process view rebuild.** Rebuilds the full view of which running processes belong to which agent                                                                                                | `cmd.exe`, which starts one short-lived `powershell.exe`                                                         | `agenshield-daemon.exe`                                                    | When the background service starts, when the driver restarts, when your organization's agent catalog changes, and when AgenShield may have missed process events  |
-| **Agent identity.** Finds a possible agent's program file and checks its publisher signature                                                                                                     | `powershell.exe`                                                                                                 | `agenshield-daemon.exe`                                                    | Up to two long-lived sessions, started when first needed. A session stopped from outside three times waits from 30 seconds up to 5 minutes before it starts again |
-| **Installed agent check.** Reads the publisher signature of each AI agent program installed at a location in your organization's catalog                                                         | One short-lived `powershell.exe` per program file                                                                | `agenshield-daemon.exe`                                                    | Checked every 10 seconds; each answer is reused for up to an hour while the program file is unchanged                                                             |
-| **Host information.** Signed-in user and session, hardware model and serial number, Windows version, firewall and BitLocker state, MDM enrollment, network byte counters, agents' CPU and memory | `powershell.exe`, and `quser.exe` if the session helper below is unavailable                                     | `agenshield-daemon.exe`                                                    | One long-lived session; closes after 5 minutes without use                                                                                                        |
-| **Device identity.** The Windows machine ID and the BIOS serial number, which identify the device to your organization                                                                           | `reg.exe`, `powershell.exe`, and `wmic.exe` if PowerShell cannot read the serial number                          | `agenshield-daemon.exe`, or `agenshield.exe` during enrollment             | Once after the background service starts, and during enrollment                                                                                                   |
-| **Stored secrets.** Encrypts and decrypts values AgenShield keeps on the device, with Windows Data Protection (DPAPI)                                                                            | `powershell.exe`                                                                                                 | The AgenShield program using the value                                     | When such a value is saved or read                                                                                                                                |
-| **Session helpers.** A small C# helper for Windows session and management APIs, compiled by PowerShell's `Add-Type`                                                                              | `csc.exe`, which can start `cvtres.exe`                                                                          | `powershell.exe`                                                           | Each time the host information session starts, and in some protection-setup and diagnostics scripts                                                               |
-| **Agent protection setup.** File permissions, per-agent services, and the command routing that starts agents under AgenShield                                                                    | `cmd.exe`, `powershell.exe`, `icacls.exe`, `sc.exe`                                                              | `agenshield-daemon.exe`, directly or through `cmd.exe` or `powershell.exe` | When protection for an agent is set up, repaired, or removed                                                                                                      |
-| **Certificate trust.** The per-device certificate used for network inspection                                                                                                                    | `certutil.exe`                                                                                                   | `agenshield-daemon.exe`                                                    | When it is installed, verified, or removed                                                                                                                        |
-| **Driver trace session** named `AgenShield-Driver`                                                                                                                                               | `logman.exe`                                                                                                     | `agenshield-service.exe`                                                   | When the service registers the driver or sees it start                                                                                                            |
-| **Driver registration**                                                                                                                                                                          | `pnputil.exe`                                                                                                    | `msiexec.exe`, `agenshield-service.exe`                                    | Installation, upgrade, and driver repair                                                                                                                          |
-| **Diagnostics.** A diagnostic bundle                                                                                                                                                             | `powershell.exe`, which runs `logman.exe`, `sc.exe`, `fltmc.exe`, `pnputil.exe`, `dsregcmd.exe`, and `netsh.exe` | `agenshield-daemon.exe`                                                    | Only when someone collects a diagnostic bundle                                                                                                                    |
-| **Installer rollback.** Captures the previous driver and restores it if an installation fails                                                                                                    | `powershell.exe` (which compiles a helper with `csc.exe`), `cmd.exe`, `reg.exe`, `pnputil.exe`                   | `msiexec.exe`                                                              | Installation, upgrade, repair, and removal only                                                                                                                   |
-| **Notifications** while the tray app is not connected                                                                                                                                            | `powershell.exe`                                                                                                 | `agenshield-daemon.exe`                                                    | When AgenShield shows a notification                                                                                                                              |
+| Purpose                                                                                                               | Programs started                                                                                  | Started by                                                     | When                                                      |
+| --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | --------------------------------------------------------- |
+| **Process inventory, process-view rebuild and agent identity.** Finds running agents and checks their program files   | None; AgenShield performs the checks itself                                                       | —                                                              | During normal operation and after a restart               |
+| **Host information.** Signed-in user, hardware, Windows version, firewall, BitLocker, MDM enrollment and resource use | None; AgenShield performs the checks itself                                                       | —                                                              | During normal operation                                   |
+| **Device identity.** Reads the Windows machine ID                                                                     | `reg.exe`                                                                                         | `agenshield-daemon.exe`, or `agenshield.exe` during enrollment | At startup and enrollment                                 |
+| **Agent protection setup.** Accounts, folders, permissions and per-agent services                                     | `powershell.exe`, `icacls.exe`, `sc.exe`                                                          | `agenshield-daemon.exe`                                        | When protection is explicitly set up, repaired or removed |
+| **Certificate trust.** The per-device certificate used for network inspection                                         | `certutil.exe`                                                                                    | `agenshield-daemon.exe`                                        | When installed, verified or removed                       |
+| **Driver trace session** named `AgenShield-Driver`                                                                    | `logman.exe`                                                                                      | `agenshield-service.exe`                                       | When the service registers the driver or sees it start    |
+| **Driver registration**                                                                                               | `pnputil.exe`                                                                                     | `msiexec.exe`, `agenshield-service.exe`                        | Installation, upgrade and driver repair                   |
+| **Diagnostics.** Collects a diagnostic bundle                                                                         | `powershell.exe`, `logman.exe`, `sc.exe`, `fltmc.exe`, `pnputil.exe`, `dsregcmd.exe`, `netsh.exe` | `agenshield-daemon.exe`                                        | Only when someone collects diagnostics                    |
+| **Installer rollback.** Captures the previous driver and restores it if installation fails                            | `powershell.exe`, `icacls.exe`, `reg.exe`, `sc.exe`, `pnputil.exe`, `logman.exe`                  | `msiexec.exe`                                                  | Installation, upgrade, repair and removal only            |
 
-PowerShell is started with `-NoProfile -NonInteractive`, and its script is
-passed on the command line, usually Base64-encoded with `-EncodedCommand`. That
-is what an EDR product typically reports as an encoded or obfuscated PowerShell
-command. The driver trace session writes to
+Installer and diagnostics PowerShell scripts run from signed files with
+`-File`, not encoded commands or scripts supplied through standard input.
+Agent-protection setup uses direct PowerShell arguments, without a `cmd.exe`
+wrapper or runtime C# compilation. Notifications come from the tray app in the
+signed-in user's session; they do not start PowerShell.
+
+The driver trace session writes to
 `%SystemRoot%\System32\LogFiles\WMI\AgenShield-Driver.etl`.
 
 When AgenShield confines a governed agent, the AgenShield service starts the
@@ -119,43 +118,35 @@ tree, that agent and everything it runs appear **below**
 
 ## What AgenShield reads
 
-AgenShield reads two levels of process detail.
+Process listings and command-line reads have different scopes.
 
-**Routinely**, to recognize AI agents, it reads the process list: each
-process's ID, parent, start time, and program name. This listing does not read
-any command line. It then reads the command line and the program's path of the
-processes it can act on, once for each process, when it first sees it. That
-includes the ones already running when a PowerShell session starts. These are:
+To recognize AI agents, AgenShield reads the process list: each process's ID,
+parent, start time and program name. This listing does not read command lines.
+It reads a process's command line only when that process is a candidate the
+product can act on:
 
-- the AI agents in your organization's policy catalog;
-- programs a process rule in your policy could match, and script interpreters
+- an AI agent in your organization's policy catalog;
+- a program a process rule in your policy could match, or a script interpreter
   such as Node.js or Python when your policy has process rules;
-- programs that start MCP servers, such as `npx`, `uvx`, or `docker`, and the
-  shells and runtimes that host them.
+- a program that starts an MCP server, such as `npx`, `uvx` or `docker`, or the
+  shell or runtime that hosts it.
 
-Other applications, such as browsers and password managers, are not read
-routinely unless your policy names them.
-
-**On specific events**, it reads the ID,
-parent, start time, program path, and command line of **every** running process
-once, to rebuild its view of which processes belong to which agent. That
-happens when the background service starts, when the driver restarts, when your
-organization's agent catalog changes, and when AgenShield may have missed
-process events. These reads include whatever applications are running at that
-moment and also occur on Windows devices without the AgenShield driver.
+Rebuilding the process view after a restart or a catalog change uses the same
+selective command-line reads. Other applications, such as browsers and password
+managers, are not routinely queried for their command lines unless your policy
+names them. Reading a program's path or publisher signature does not read its
+command line.
 
 For possible agents, AgenShield also checks the program file's publisher
 signature. The host information it reads is listed in the table above. What
 AgenShield records and sends is described in
 [Privacy and data handling](../configuration/privacy-and-data.mdx).
 
-AgenShield does not read browser data, saved passwords, or credential stores.
-Windows keeps a process's command line in that process's own memory, so some EDR
-products report a command-line query as a **read of another process's memory**,
-and name the process it was read from. Earlier releases also read the command
-line of every new process routinely, so a security product monitoring those
-releases can show such reads against unrelated applications at any time, not
-only at the events above.
+AgenShield does not read browser data, saved passwords or credential stores.
+Windows stores command lines in process-owned state, so an EDR can describe a
+command-line query as a **read of another process's memory**. Older AgenShield
+releases queried every process's command line during a process-view rebuild;
+still older releases also queried every newly seen process routinely.
 
 ## Choosing exclusions
 
@@ -165,15 +156,16 @@ Apply these principles whichever product you use:
    update changes the hashes, so a hash-based exclusion stops matching at the
    next update. An exclusion for the **Frontegg LTD** publisher keeps matching;
    one pinned to the certificate itself needs updating when it is renewed.
-2. **A signer exclusion does not cover the Windows tools.** `powershell.exe`,
-   `csc.exe`, `certutil.exe`, and `logman.exe` are signed by Microsoft. Never
-   exclude them globally, or by Microsoft's certificate: that would exempt every
-   PowerShell session on the device, including an attacker's.
-3. **Cover the tools only as children of `agenshield-daemon.exe`.** Where your
-   product offers it, use an exclusion that applies to the AgenShield background
-   service and the processes **it** starts, or tune the specific detection to
-   that parent. `agenshield-daemon.exe` starts Windows tools such as those
-   listed above; it does not start AI agents.
+2. **Do not exclude Windows tools globally.** `powershell.exe`, `certutil.exe`
+   and `logman.exe` are signed by Microsoft. Excluding them by Microsoft's
+   certificate or by their system paths would also exempt unrelated use,
+   including an attacker's.
+3. **Use detection evidence before adding child-process exceptions.** Routine
+   checks now stay inside AgenShield's signed programs. A publisher exclusion
+   may therefore be enough, but this depends on your security product and is
+   not a guarantee that every detection engine will honor it. For a remaining
+   helper detection, tune that detection to its exact AgenShield parent,
+   purpose and device group rather than exempting every child process.
 4. **Never extend a child-process exclusion to `agenshield-service.exe` or
    `agenshield.exe`.** Governed agents are started through them. An exclusion
    that covers their children also covers the AI agents and every program the
@@ -200,10 +192,10 @@ Most endpoint security products offer some of these. Prefer them in this order:
    detection, with conditions on its parent process (`agenshield-daemon.exe`) and
    limited to the device groups where AgenShield is installed. Keep any image
    name or command line condition as narrow as the detection allows.
-3. **A path exclusion for `agenshield-daemon.exe` that also covers its child
-   processes**, if helpers are still stopped. Where a product offers several
-   exclusion modes, start with the least permissive one. Use a mode that covers
-   child processes only for `agenshield-daemon.exe`; see principle 4.
+3. **A narrowly scoped helper exception**, only if a confirmed detection still
+   stops a tool AgenShield needs. Limit it to the specific tool, operation and
+   AgenShield parent. A general descendant exclusion is a last resort, not the
+   normal configuration.
 
 Avoid:
 
@@ -224,15 +216,17 @@ AgenShield support can provide product-specific steps on request.
 
 In your security product:
 
-- Repeated detections or terminations of `powershell.exe` or `csc.exe` whose
-  parent is `agenshield-daemon.exe`, often classified as suspicious script
-  activity or as an encoded PowerShell command.
+- A signed AgenShield program or one of the administration tools above is
+  stopped during its documented operation.
+- On older releases, repeated detections of `powershell.exe` or `csc.exe`
+  below `agenshield-daemon.exe`, often described as encoded script activity.
 - AgenShield files quarantined, or the AgenShield service stopped. Windows
   restarts the service, so the same detection repeats.
 
 On the device:
 
-- `agenshield status` and `agenshield doctor` show a **Host probes** warning.
+- **Older releases only:** `agenshield status` and `agenshield doctor` show a
+  **Host probes** warning for their PowerShell-based checks.
   There is no such row while everything is healthy, and the warning never names
   what stopped AgenShield. The same state is included in the device health that
   AgenShield reports, and in a diagnostic bundle. It has three forms:
@@ -246,13 +240,10 @@ On the device:
   The number in the message is the actual count. The last part names what is
   paused: process scans, host probes, or both.
 
-- While a warning shows, AgenShield waits between attempts, from 30 seconds
-  growing to 5 minutes, and starts at most one PowerShell per attempt.
-  AgenShield's periodic process checks or host information pause until
-  PowerShell answers again. Newly started AI agents can be recognized late,
-  device details such as hardware or Windows version can show as unknown, and
-  the signed-in user shows as the last one seen for up to 2 minutes and as
-  nobody after that.
+- **Older releases only:** while one of those warnings shows, AgenShield waits
+  between PowerShell attempts, from 30 seconds growing to 5 minutes. Agent
+  recognition and host information can be delayed. Builds with host checks
+  inside the signed service do not use that PowerShell retry state.
 - Network inspection can fail to activate when `certutil.exe` is blocked.
 - If the background service itself is stopped or quarantined, the device's
   **Last sync** in the Frontegg Portal stops advancing, and the device moves to
@@ -264,17 +255,18 @@ therefore saw a rapid series of encoded PowerShell commands from AgenShield.
 
 ### Confirm it
 
-1. Run `agenshield status` or `agenshield doctor`, and note the time of any
-   **Host probes** warning.
+1. Run `agenshield status` or `agenshield doctor`, and note the installed
+   version, current health and time of the failure.
 2. In your security product, open the detections or blocked events from that
    time, and confirm that the process tree leads to `agenshield-daemon.exe` or
    `agenshield-service.exe` under `C:\Program Files\AgenShield\bin`, with a
    **Frontegg LTD** signer.
-3. Apply the narrowest exclusion above. A warning about outside termination
-   clears about 10 minutes after the detections stop, and `agenshield status`
-   no longer shows it. A **not answering** warning without matching detections
-   points to a problem on the device itself, such as Windows Management
-   Instrumentation, rather than to your security product.
+3. Apply the narrowest exception supported by the detection evidence. Confirm
+   that the interrupted operation now succeeds and that the device resumes
+   syncing. On an older release, an outside-termination **Host probes** warning
+   can remain for about 10 minutes after the detections stop. A **not
+   answering** warning without matching detections can instead point to a
+   Windows management problem.
 
 If the security product blocks AgenShield's installer or driver rather than its
 helpers, see [Windows install warnings](../troubleshoot/windows-install-warnings.mdx#blocked-by-it-policy).

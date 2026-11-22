@@ -80,6 +80,7 @@
             ]
           },
           "deployment/endpoint-security-interoperability",
+          "deployment/windows-network-requirements",
           "deployment/devices",
           "deployment/rollout-playbook"
         ]
@@ -154,6 +155,7 @@
           "troubleshoot/token-has-expired",
           "troubleshoot/windows-install-warnings",
           "troubleshoot/windows-intune-device-not-protected",
+          "troubleshoot/windows-tray-waiting-for-agenshield",
           "troubleshoot/collecting-diagnostics"
         ]
       },

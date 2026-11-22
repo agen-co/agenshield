@@ -77,8 +77,10 @@ On Windows, run `agenshield uninstall` from an elevated (Administrator)
 terminal; otherwise it stops and asks you to. It signs the device out of your
 organization, restores your agent CLIs, removes the AgenShield app, background
 service, and security driver, then removes the leftover AgenShield folders and
-the local accounts AgenShield created. Anything it could not remove is listed
-under **Still present:**. If it reports **restart Windows to finish**, restart
+the local accounts AgenShield created. Last, it removes the Claude Code
+certificate settings and AgenShield folders it added to your profile. Anything it
+could not remove is listed under **Still present:**. If it reports **restart
+Windows to finish**, restart
 to complete the removal. See
 [Install and uninstall](../getting-started/install-and-uninstall.md#windows-uninstall).
 

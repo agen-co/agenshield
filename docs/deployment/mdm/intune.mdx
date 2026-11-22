@@ -335,7 +335,9 @@ first Windows push. Your environment must also expose the Windows installer
 app, enrollment profile, and setup checks; if those objects are not available
 in your connection, use [Manual Windows setup](#manual-windows-setup).
 Availability of a Windows download alone does not prove Intune delivery has
-completed.
+completed. Devices also need outbound access to AgenShield's hosts, including
+an MSI download of about 300 MB per device during installation; see
+[Windows network requirements](../../deployment/windows-network-requirements.mdx).
 
 ### Prepare Intune for Windows enrollment
 
@@ -452,13 +454,28 @@ after a group membership change. Installation does not depend on enrollment:
 
 A newly installed or updated AgenShield driver starts after the device
 restarts. When an installation or upgrade installs or updates the driver, the
-installer returns `3010` (restart required). The Intune app treats `3010` as a
-soft restart: Intune reports the installation as successful and only shows a
-restart notification, as the assignment's end-user notification setting
-allows. That notification is easy to miss, and nobody sees it when no one is
-signed in. Intune does not force a soft restart, and the assignment's restart
-grace period does not apply to it. Use your normal restart process, or the
-**Restart** device action in Intune for a pilot device.
+installer returns `3010` (restart required). When the Intune app ran that
+installation, Intune treats `3010` as a soft restart. It does not report the
+installation as successful yet: it shows the app as **Install pending**
+(waiting for a reboot) on that device until the device restarts, and as
+**Installed** after the restart. During a rollout, a large **Install pending**
+count means devices are waiting for a restart, not that installations failed.
+
+An [update from the Frontegg Portal](#update-windows-devices) runs outside
+Intune, so Intune keeps showing the app as **Installed** while that update's
+restart is still pending. Check those devices with `agenshield doctor`, as
+described below.
+
+The restart is needed only for kernel protection. Before it, the AgenShield
+background service is already running and the device enrolls with your
+organization; kernel protection starts only after the restart, as described
+below.
+
+Intune also shows a restart notification, as the assignment's end-user
+notification setting allows. That notification is easy to miss, and nobody
+sees it when no one is signed in. Intune does not force a soft restart, and the
+assignment's restart grace period does not apply to it. Use your normal restart
+process, or the **Restart** device action in Intune for a pilot device.
 
 Until the restart, what protects the device depends on the installation:
 

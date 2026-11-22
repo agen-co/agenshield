@@ -55,6 +55,12 @@ In the Intune admin center, check:
 Some report views stay empty until you select **Generate report**. Generate the
 report and check its timestamp before reading it as current.
 
+An app status of **Install pending** (waiting for a reboot) means the Intune
+app installed AgenShield, the installation asked for a restart, and the device
+has not restarted since. The background service is already running and the
+device enrolls without the restart; only kernel protection waits for it. See
+[stage 5](#5-protection-is-active).
+
 On the device, in an administrator PowerShell session:
 
 1. **Policy definitions.** A key whose name starts with `AgenShield` under
@@ -122,8 +128,11 @@ Run `agenshield doctor`. **Kernel enforcement** should read
 
 If it reports **Restart required to enable kernel protection**, no AgenShield
 driver is running and the device has not restarted since AgenShield was
-installed or upgraded. Intune only shows a restart notification, which is easy
-to miss, and does not force the restart; see
+installed or upgraded. If the Intune app ran that installation, Intune shows
+the app as **Install pending** (waiting for a reboot) until the restart. An
+update from the Frontegg Portal runs outside Intune, so after one Intune still
+shows **Installed**. Intune does not force the restart, and its restart
+notification is easy to miss; see
 [Restart to complete protection](../deployment/mdm/intune.mdx#restart-to-complete-protection).
 For any other required action, see
 [Windows install warnings](../troubleshoot/windows-install-warnings.mdx).

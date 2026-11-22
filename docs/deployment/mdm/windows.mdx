@@ -33,7 +33,13 @@ sign-in; see [Deploy with Group Policy](#deploy-with-group-policy).
   an administrator. A user-scoped policy is not sufficient.
 - Access to the release download service and your organization's cloud URL.
   A bootstrap downloads the MSI at installation time; distributing an MSI
-  directly avoids that download, but enrollment still needs cloud access.
+  directly avoids that download, but enrollment still needs cloud access. The
+  hosts, TLS-inspection, and proxy requirements are in
+  [Windows network requirements](../../deployment/windows-network-requirements.mdx).
+- On a network that allows outbound traffic only to listed destinations, also
+  allow the certificate authority hosts that Windows contacts over HTTP port 80
+  to check certificate revocation, or connections stall and fail. The list is
+  in [Allowlist-only networks](../../deployment/windows-network-requirements.mdx#allowlist-only-networks).
 - An IT policy that permits the signed AgenShield installer, installation
   script where used, and Microsoft-attested driver. Keep Secure Boot and your
   organization's Windows security controls enabled.
@@ -114,10 +120,10 @@ them with these manual URI examples.
 Use **two separate Windows 10 and later → Templates → Custom** device
 configuration profiles. Each setting below has data type **String**:
 
-| Profile                                 | OMA-URI                                                                                     | Value                               |
-| --------------------------------------- | ------------------------------------------------------------------------------------------- | ----------------------------------- |
-| Shared definition profile, created once | `./Device/Vendor/MSFT/Policy/ConfigOperations/ADMXInstall/AgenShield/Policy/AgenShieldAdmx` | The complete `AgenShield.admx` text |
-| Enrollment profile, one per campaign    | `./Device/Vendor/MSFT/Policy/Config/AgenShield~Policy~AgenShield/CampaignEnrollment`        | The campaign's enrollment XML       |
+| Profile                                 | OMA-URI                                                                                     | Value                                                     |
+| --------------------------------------- | ------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| Shared definition profile, created once | `./Device/Vendor/MSFT/Policy/ConfigOperations/ADMXInstall/AgenShield/Policy/AgenShieldAdmx` | The complete `AgenShield.admx` text, with LF line endings |
+| Enrollment profile, one per campaign    | `./Device/Vendor/MSFT/Policy/Config/AgenShield~Policy~AgenShield/CampaignEnrollment`        | The campaign's enrollment XML                             |
 
 Reuse the shared definition profile across campaign groups. **Never assign
 duplicate ADMX definitions at the same ingestion URI**, and do not put ingestion
@@ -156,6 +162,45 @@ the campaign's enrollment values only. To return enrollment to **Not configured*
 use the management tool's policy deletion action on the campaign setting, not
 the shared ingestion setting. Remove shared definitions only when offboarding
 the entire shared configuration, after every campaign setting has been removed.
+
+#### Use LF line endings in the definition value
+
+The shared definition value must use LF line endings, not Windows CRLF line
+endings. Some releases publish `AgenShield.admx` with CRLF line endings. A
+setting whose value keeps them reports error `-2016281112` (`0x87D1FDE8`) on
+every device it is assigned to.
+
+That error is a reporting mismatch, not a failed install: devices still install
+the definitions and the enrollment profile still applies, but Intune reads back
+a value that differs from the one it sent and marks the setting as failed. Do
+not delete the shared definition profile to clear the error, because campaign
+enrollment depends on it. Replace its value with the LF text instead.
+
+First verify the downloaded `AgenShield.admx` against the release's checksums.
+Then, in PowerShell in the download folder, write an LF copy if the file has
+CRLF line endings:
+
+```powershell
+$admx = [IO.File]::ReadAllText("$PWD\AgenShield.admx")
+if ($admx.Contains("`r")) {
+  [IO.File]::WriteAllText("$PWD\AgenShield-lf.admx", $admx.Replace("`r`n", "`n"), (New-Object Text.UTF8Encoding($false)))
+  'CRLF found: use AgenShield-lf.admx for the value'
+} else { 'LF already: use AgenShield.admx for the value' }
+```
+
+The converted copy no longer matches the release checksum, which is why you
+verify the original first. Use it only for this Intune setting. If the setting
+already reports the error, replace its value, including a value taken from an
+earlier `AgenShield-template.oma.json` export, with this LF text.
+
+<Note>
+  Connected Intune sends the definition value with LF line endings. A
+  connection whose **AgenShield Windows Policy Template** reports this error
+  was set up before that change: run
+  [Check setup, then Repair](../../deployment/mdm/intune.mdx#keep-it-healthy) once.
+  Check setup reports the template as out of date and Repair publishes the LF
+  value. Until then the error remains, and enrollment is not affected.
+</Note>
 
 ### Registry settings without ADMX
 
@@ -221,6 +266,8 @@ than the target, the install is a no-op, not a downgrade.
 Preserve these return codes in your deployment tool. Installation logs for this
 mode are under `%ProgramData%\AgenShield\logs\install`; they require
 administrator access. A `0` result does not establish campaign enrollment.
+In Intune, a `3010` result shows the app as **Install pending** (waiting for a
+reboot) until the device restarts, and as **Installed** after it.
 
 ### Direct MSI, Configuration Manager, or GPO software installation
 

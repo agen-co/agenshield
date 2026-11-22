@@ -511,15 +511,66 @@ an elevated terminal it removes AgenShield in this order:
 1. Signs the device out of your organization.
 2. Removes protection from your agents and restores your agent CLIs.
 3. Uninstalls the AgenShield package — the same removal Apps & features runs —
-   which stops the background service and removes the security driver.
+   which stops the background service, removes the security driver, and then
+   removes what AgenShield added to every user profile on the device, signed in
+   or not: the `%LOCALAPPDATA%\AgenShield` and `%APPDATA%\AgenShield` folders,
+   and the certificate settings AgenShield wrote into the `env` block of Claude
+   Code's `~/.claude/settings.json`. A setting is removed only when it holds the
+   value AgenShield wrote:
+   - `NODE_EXTRA_CA_CERTS` when it points at AgenShield's certificate copy in
+     that profile, `%LOCALAPPDATA%\AgenShield\certs\mitm-ca.pem`;
+   - `CLAUDE_CODE_CERT_STORE` when it is `bundled,system`;
+   - `CLAUDE_CODE_CLIENT_CERT`, `CLAUDE_CODE_CLIENT_KEY` and
+     `CLAUDE_CODE_CLIENT_KEY_PASSPHRASE` when they equal the device-wide
+     (system) environment variables of the same name, which AgenShield passed
+     through. A variable set only in a user's own environment does not count.
+
+   Any other value, such as your own corporate certificate, is kept, and the
+   command names the profile so you can check it. Other Claude Code settings are
+   kept. A profile item it reaches only through a link to another location (a
+   junction or symbolic link), or a settings file that is not valid JSON, is
+   left as it is; the command names that profile, says why, and says what to
+   delete by hand. Newer settings saves are never overwritten: a file being
+   edited may be left in use, and the command names the profile. Any settings
+   copies it could not delete are named too. A backup of the original settings
+   is kept for you to compare or restore before deleting it by hand.
+
+   When Folder Redirection or a similar policy moves a signed-in user's
+   `AppData` or `LocalAppData` folder, the folder is cleaned where it actually
+   is, and at its default location too: on another local drive only when that
+   user owns it, never solely because the Administrators group owns it.
+   Windows and machine-program folders and other users' profiles are never
+   deleted through a redirected user setting. A folder left on a network share,
+   or owned by another account, is named so you can delete it by hand if it is
+   AgenShield's. For signed-out users, or when the folder's real location
+   cannot be determined, only the default `AppData` locations are checked.
+   The command says so once: where `AppData` is redirected, delete those
+   users' redirected `AgenShield` folders by hand, or have them run the
+   uninstall command themselves.
+
 4. Removes the leftover folders (`C:\Program Files\AgenShield`,
    `C:\ProgramData\AgenShield`, and AgenShield's system-account state) and the
    local accounts AgenShield created.
-5. Lists anything it could not remove under **Still present:**.
+5. Lists each user profile it cleaned, or left and why. Run as yourself, it
+   then checks your own profile once more.
+6. Lists anything it could not remove under **Still present:**.
 
-Before step 3 it prints the path of a result file in your Windows TEMP folder.
-The terminal window may close while the package is removed; removal continues
-in the background and writes its outcome to that file.
+Users who are signed out keep their agent commands working: the package restores
+each profile's agent CLIs and its `PATH` too, signed in or not. Releases up to
+and including `2026.11.2-beta.16153937` could not do this for a signed-out user
+with a routed agent: the removal then failed and Windows Installer put
+AgenShield back.
+
+Steps 3 and 4 run as a one-time Windows scheduled task, so the terminal window
+may close while the package is removed: removal continues and writes its
+outcome to a result file under
+`C:\Windows\System32\config\systemprofile\AppData\Local\AgenShieldUninstall\`,
+readable only by administrators. The command prints that file's path before
+the package is removed. Removal needs the AgenShield installation's own files:
+if they are missing or damaged, or removal does not start within two minutes,
+nothing is removed. The command then prints the package's `msiexec /x` command
+as a suggestion; on a damaged installation use Apps & features (below) or
+contact support.
 
 If it reports **restart Windows to finish** (Windows Installer exit code
 `3010`), restart to complete the removal.
@@ -545,7 +596,9 @@ Removing AgenShield from **Settings → Apps → Installed apps**, or with
 - it does **not** sign the device out of your organization — revoke the device
   in the Frontegg Portal afterwards (see [Enrolled devices](../deployment/devices.mdx));
 - it can leave `C:\ProgramData\AgenShield` and the local accounts AgenShield
-  created behind. Run `agenshield uninstall` first when you can.
+  created behind. Run `agenshield uninstall` first when you can. It does remove
+  the certificate settings and AgenShield folders from user profiles, as above;
+  what it leaves is recorded only in the Windows Installer log.
 
 Restart if Windows Installer reports exit code `3010`.
 
