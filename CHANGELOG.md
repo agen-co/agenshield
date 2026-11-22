@@ -9,6 +9,30 @@ Entries are grouped as **New** (features), **Improved** (enhancements), and
 
 ## Unreleased
 
+## v2026.11.2 - 2026-11-22
+
+
+### New
+
+- **Claude.ai connectors can now be approved under MCP lockdown.** AgenShield learns the vendor URL Claude Code uses for each claude.ai connector, so an approved connector can run under an approved-servers-only policy instead of being blocked because its checked URL was not known.
+- **Admins can simplify the endpoint experience.** New **What matters** and **Status only** views let organizations show users only the protection status, required fixes, support, and blocked activity they need, while keeping protection and policy enforcement unchanged.
+- **The macOS menu bar icon can stay out of the way when the device is healthy.** An admin can hide the AgenShield icon while no user action is needed; it returns automatically for sign-in, enrollment, permission, enforcement, or network-inspection issues, and background protection keeps running.
+
+### Improved
+
+- **Claude connector discovery is narrowly scoped.** AgenShield limits connector-list capture to Claude Code startup traffic, keeps normal model traffic out of inspection, and withholds connector URLs that look like they may contain secrets.
+- **Background protection starts with a smaller memory footprint.** AgenShield no longer loads unused event-handling code into every background worker, reducing daemon startup memory while preserving the same protection coverage.
+- **Important actions stay reachable in simplified views.** Pending agent-resource reviews, diagnostics, update prompts, sign-in, and support actions remain available even when admins choose a reduced endpoint view.
+
+### Fixed
+
+- **Claude Code org plugins stay allowed after sync updates.** When Claude Code refreshes an organization plugin to a new generation, AgenShield now recognizes the active plugin folder so approved plugin servers remain allowed instead of disappearing from the allowlist.
+- **Telemetry and health reporting follow the right destination after restarts.** Devices with cloud-configured telemetry destinations now restore that routing before uploads resume, so post-restart events and health snapshots continue reaching the destinations configured by policy.
+
+_macOS (Apple Silicon / arm64) is the supported platform for this release._
+
+
+
 ## v2026.11.1 - 2026-11-15
 
 
