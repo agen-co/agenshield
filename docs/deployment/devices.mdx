@@ -42,18 +42,25 @@ A large, persistent **Syncing** count means Macs are being imaged but never
 logged into. A large **Offline** count usually means devices left the fleet
 without being offboarded.
 
+A Mac whose MDM profile names its user
+([Sign people in from the profile](../deployment/mdm/macos/user-identity.mdx)) counts
+as signed in as that person from the moment it enrolls, so it can show
+**Online** before anyone has logged in to it. Its extensions still activate
+only at the first login: check them on the device's **Overview** tab. A person
+who signs in on the Mac replaces the profile's email as its user.
+
 ## The device list
 
-| Column          | What it tells you                                                    |
-| --------------- | -------------------------------------------------------------------- |
-| **Status**      | The state from the table above                                       |
-| **Hostname**    | As reported by the Mac                                               |
-| **Fingerprint** | The device's own cryptographic identity, generated during enrollment |
-| **User**        | The account currently attached                                       |
-| **Platform**    | macOS version and hardware                                           |
-| **Endpoint**    | The installed AgenShield version                                     |
-| **Bundle**      | Which revision of your policy the device is actually running         |
-| **Last sync**   | When it last checked in                                              |
+| Column          | What it tells you                                                                         |
+| --------------- | ----------------------------------------------------------------------------------------- |
+| **Status**      | The state from the table above                                                            |
+| **Hostname**    | As reported by the Mac                                                                    |
+| **Fingerprint** | The device's own cryptographic identity, generated during enrollment                      |
+| **User**        | The person currently attached: whoever signed in, or the email from the Mac's MDM profile |
+| **Platform**    | macOS version and hardware                                                                |
+| **Endpoint**    | The installed AgenShield version                                                          |
+| **Bundle**      | Which revision of your policy the device is actually running                              |
+| **Last sync**   | When it last checked in                                                                   |
 
 **Bundle** is the column to watch during a policy change: it tells you whether a
 rule you just published has actually reached the fleet, rather than whether you
@@ -96,7 +103,7 @@ left, or the machine is being reassigned.
   Entra does **neither** of these cleanly. MDMs run scripts when a device is
   added to a group, never when it is removed — so a manual removal leaves
   AgenShield installed and merely unmanaged. Use **Offboard** in the Frontegg
-  Portal. See [Microsoft Intune](../deployment/mdm/intune.mdx#offboard-a-device).
+  Portal. See [Microsoft Intune](../deployment/mdm/intune-integration.mdx#offboard-a-device).
 </Warning>
 
 On an unmanaged Mac, the end user can remove AgenShield with the campaign's
@@ -111,7 +118,7 @@ also offboards it when AgenShield can identify the device in Intune, by either:
 - the link to its Intune device that AgenShield records when a campaign's push
   view matches the device, as a direct member of the campaign group, to its
   enrollment — see
-  [Track the rollout](../deployment/mdm/intune.mdx#track-the-rollout), or
+  [Track the rollout](../deployment/mdm/intune-integration.mdx#track-the-rollout), or
 - a serial number that matches exactly one device of the same platform in your
   complete Intune device inventory, where that device is a direct member of an
   AgenShield campaign group.
@@ -137,11 +144,11 @@ Revoking changes nothing in your MDM, and AgenShield stays installed, when:
 
 The revoke itself completes either way, so check the device's group membership
 in Intune afterwards. If you meant to remove AgenShield and the device is still
-in its campaign group, use [Offboard](../deployment/mdm/intune.mdx#offboard-a-device).
+in its campaign group, use [Offboard](../deployment/mdm/intune-integration.mdx#offboard-a-device).
 If you revoked an old record only so the device can enroll again, add the device
 back to its campaign with **Assign members**, which takes it out of the
 uninstall group — see
-[Re-enroll a previously enrolled Windows device](../deployment/mdm/intune.mdx#re-enroll-a-previously-enrolled-windows-device).
+[Re-enroll a previously enrolled Windows device](../deployment/mdm/intune-integration.mdx#re-enroll-a-previously-enrolled-windows-device).
 
 ## What to check in the first week
 

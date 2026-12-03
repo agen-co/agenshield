@@ -1,0 +1,168 @@
+---
+title: The MDM Profile's Email Is Not Used
+sidebarTitle: Profile Email Not Used
+icon: user-x
+description: Your AgenShield enrollment profile should sign each Mac in as its user, but a Mac asks people to sign in, or names nobody or the wrong person. Find the stage where the email got lost, from the download to the Mac, and fix it in your MDM.
+---
+
+You deploy AgenShield with an enrollment profile that names each Mac's user
+([Sign people in from the profile](../deployment/mdm/macos/user-identity.mdx)). On
+some Macs it does not work: AgenShield offers a sign-in page, the Frontegg
+Portal shows nobody or the wrong person on the device, or the `User` line of
+`agenshield status` does not end in `(from MDM)`.
+
+## What still works
+
+Nothing else depends on the email. A Mac whose email is missing or unfilled
+still installs, enrolls, activates its extensions, receives your policy and
+protects the Mac. People can sign in from the AgenShield app while you fix the
+email.
+
+<Warning>
+  None of these fix a missing email, and each can make things worse: reinstalling
+  AgenShield, revoking or rotating the campaign, editing
+  `/Library/Managed Preferences/com.frontegg.AgenShield.plist`, removing an
+  AgenShield profile, or pushing another AgenShield profile next to it. The
+  email is fixed in your MDM.
+</Warning>
+
+## Find the stage
+
+The email passes through five stages. Check them in order; the first one that
+is wrong is where to fix it.
+
+### 1. The profile you downloaded
+
+The campaign's MDM guide writes your MDM's variable into the enrollment profile
+when you download it. Check the file you uploaded, on your own computer, with
+its own name in place of `enrollment.mobileconfig` (an older deployment uses
+`agenshield.mobileconfig` or `deployment.mobileconfig`):
+
+```bash
+grep -A1 -E 'UserEmail|DeviceName' enrollment.mobileconfig
+```
+
+On Workspace ONE, the enrollment XML is pasted, not uploaded: read the
+`UserEmail` value in the profile's Custom Settings text box instead. It must
+read `{EmailAddress}`.
+
+The command prints only these keys and their values. Compare the
+values with [the variable for your MDM](../deployment/mdm/macos/user-identity.mdx#the-variable-for-your-mdm):
+
+| You see                | Means                                                                                                                                |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Your MDM's variable    | The download is right. Go to stage 2                                                                                                 |
+| Another MDM's variable | The profile was downloaded for another MDM. Download it again with your MDM chosen, and upload it as an update of the profile object |
+| Nothing                | The profile was downloaded for an MDM with no known variable, or it came from the Intune connected integration, which names nobody   |
+
+### 2. What your MDM was asked to fill in
+
+Your MDM fills in a variable from its own record of the user assigned to the
+Mac. A Mac with no assigned user, or a user with no email in your MDM, gets no
+email. Check, per MDM:
+
+| MDM                                                                                  | Check                                                                                                                                                                                                                                                               |
+| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Microsoft Intune](../deployment/mdm/macos/intune.mdx#sign-people-in-from-the-profile)     | The variable is exactly `{{mail}}`, in lowercase: Intune delivers `{{Mail}}` as plain text. The Mac has a primary user, and that user has an email in Microsoft Entra ID. The profile uses the device channel                                                       |
+| [Jamf Pro](../deployment/mdm/macos/jamf.mdx#sign-people-in-from-the-profile)               | The profile was uploaded **unsigned**: Jamf Pro fills in no variable in a signed profile. It is a Computer Level profile, scoped to enrolled computers, not part of a PreStage enrollment. The computer's **User and Location** inventory holds an email address    |
+| [Workspace ONE](../deployment/mdm/macos/workspace-one.mdx#sign-people-in-from-the-profile) | The Custom Settings profile is a **Device Profile**, and the Mac's enrolled user has an email in Workspace ONE. Omnissa's samples use `{EmailAddress}` in Custom Settings, but its list of lookup values does not name Custom Settings, so a pilot Mac is the check |
+| Any other MDM                                                                        | The variable is one your MDM documents for the assigned user's email in a custom profile, written exactly as documented, and it worked on a pilot Mac                                                                                                               |
+
+### 3. What the Mac installed
+
+On the Mac:
+
+```bash
+sudo profiles show -type configuration | grep -i -E 'useremail|devicename'
+```
+
+Run it with `grep` as shown: the full output of the enrollment profile, or of
+an all-in-one profile, includes the enrollment token.
+
+| `UserEmail` reads                                                     | Means                                                                                                                                                          |
+| --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The variable itself, such as `{{mail}}`, `$EMAIL` or `{EmailAddress}` | Your MDM delivered the profile without filling it in. Go back to stage 2: assignment, the user's email, the case of the variable, a signed upload, the channel |
+| Nothing, or an empty value                                            | The Mac has no assigned user, or that user has no email, in your MDM                                                                                           |
+| No `UserEmail` line at all                                            | The installed profile was downloaded without it (stage 1), or the Mac still has an older profile your MDM has not replaced                                     |
+| The person's email                                                    | Your MDM did its part. Go to stage 4                                                                                                                           |
+
+<Note>
+  On Workspace ONE, removing the `<!DOCTYPE ...>` line fixes a profile Workspace
+  ONE cannot read (see
+  [Profile fails to install](../troubleshoot/mdm-profile-fails-to-install.mdx)). It
+  does not fix an installed profile whose email still reads `{EmailAddress}`:
+  that is stage 2.
+</Note>
+
+### 4. What the Mac uses
+
+```bash
+plutil -extract UserEmail raw '/Library/Managed Preferences/com.frontegg.AgenShield.plist'
+```
+
+This prints the value AgenShield reads. It is personal data: read it on the
+Mac, and do not copy it into tickets.
+
+- **The same email as stage 3:** go to stage 5.
+- **Something else, or nothing:** check that exactly one AgenShield profile
+  carries the settings (the enrollment profile, or one older all-in-one or
+  token-free profile) and that it is the one you last pushed:
+  `sudo profiles show -type configuration | grep -i agenshield`. A second
+  profile carrying AgenShield's settings or approvals is a deployment mistake
+  of its own; see
+  [Extensions ask for approval although the profile is installed](../troubleshoot/extensions-ask-for-approval-with-profile-installed.mdx)
+  before you remove either.
+
+A missing file is not proof on its own that your MDM sent nothing. Stage 3 is
+the record of what arrived.
+
+### 5. What AgenShield does with it
+
+```bash
+agenshield status
+```
+
+| The `User` line shows                        | Means                                                                                                                                                                                                                                                                                                     |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `✓ <email> (from MDM)`                       | It works. The Frontegg Portal shows the same email within a few minutes                                                                                                                                                                                                                                   |
+| `✓ <email> — logged in`                      | Expected: a sign-in always wins. When they sign out, the Mac falls back to the profile's email                                                                                                                                                                                                            |
+| An earlier email from the profile            | The Mac keeps the last person the profile named until the profile names someone else. If stage 4 already shows the new email, wait a few minutes                                                                                                                                                          |
+| Nobody, although stage 4 shows a valid email | The Mac was enrolled with an explicit token and the profile is the token-free profile of another campaign, or AgenShield is a release that does not sign people in from the profile. See [Macs enrolled with an explicit token](../deployment/mdm/macos/user-identity.mdx#macs-enrolled-with-an-explicit-token) |
+
+AgenShield does not report an email it ignored. A value counts only when it is
+an email address of at most 256 characters with no `$`, `{` or `}` in it; see
+[What the Mac does with the email](../deployment/mdm/macos/user-identity.mdx#what-the-mac-does-with-the-email).
+
+## Fix it
+
+1. Fix the cause in your MDM: the user assigned to the Mac, that user's email,
+   the variable, the upload, or the channel.
+2. Deliver the enrollment profile again: **update** its existing profile
+   object, or make your MDM redeploy it. On Workspace ONE, edit the Custom
+   Settings profile and select **Save & Publish**. Do not add another
+   AgenShield profile next to it.
+3. On a pilot Mac, check stages 3 to 5 again.
+
+An update of the enrollment profile leaves AgenShield's extensions running. An
+update of an older all-in-one or token-free profile restarts them for a moment;
+current releases bring them back on their own. The Mac takes the new email by
+itself: nothing needs to be reinstalled or enrolled again.
+
+## When to escalate
+
+If stage 4 shows a valid email, the Mac is not enrolled with an explicit token,
+and stage 5 still shows nobody after a few minutes, collect a diagnostics
+bundle ([Collecting diagnostics](../troubleshoot/collecting-diagnostics.mdx)) and
+contact support. Do not attach the raw output of `profiles show`: it can hold
+the enrollment token.
+
+## Related
+
+<Columns cols={2}>
+  <Card title="Sign people in from the profile" icon="key-round" href="../deployment/mdm/macos/user-identity.mdx">
+    The keys, each MDM's variable, and what the Mac does with the email.
+  </Card>
+  <Card title="Profile fails to install" icon="file-warning" href="../troubleshoot/mdm-profile-fails-to-install.mdx">
+    When the profile itself never lands.
+  </Card>
+</Columns>

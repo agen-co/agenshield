@@ -1,0 +1,238 @@
+---
+title: AgenShield Replaces or Empties Claude Code settings.json
+sidebarTitle: Claude Code settings.json replaced
+icon: file-x
+description: Why your ~/.claude/settings.json can lose its content or stop being a link after AgenShield writes its certificate settings, how to keep it safe today, and how newer versions keep these settings out of your file.
+---
+
+Your Claude Code user settings file, `~/.claude/settings.json`, loses its
+content and keeps only an `env` block with `NODE_EXTRA_CA_CERTS` and
+`CLAUDE_CODE_CERT_STORE`, or a settings file you link from a dotfiles folder
+turns into a plain file. When you restore it, it happens again.
+
+## What this means
+
+When your organization uses network inspection, AgenShield adds two variables to
+the `env` block of your Claude Code user settings so Claude Code and the tools it
+starts trust AgenShield's certificate:
+
+- `NODE_EXTRA_CA_CERTS`: the path of the AgenShield certificate, under
+  `~/.agenshield/`.
+- `CLAUDE_CODE_CERT_STORE`: `bundled,system`, Claude Code's default.
+
+AgenShield checks these two values when it starts, when the certificate
+changes, when your organization's policy updates, and shortly after the file
+changes. It is meant to add them and keep everything else. In affected versions,
+it did not keep your content when:
+
+- the file was not strict JSON (a comment, a trailing comma, or a byte-order
+  mark). AgenShield replaced the file with its two variables;
+- the file was a symbolic link, for example one a dotfiles manager created.
+  AgenShield replaced the link with a regular file.
+
+It also made a file with `0600` permissions readable by other accounts on the
+Mac, and when the `~/.claude` folder belonged to the administrator account
+`root`, the file it wrote belonged to `root` too, so you could no longer edit it.
+Uninstalling with administrator rights also left the file owned by `root`.
+
+The **View settings.json** page in the Frontegg Portal shows the settings your
+organization authors. These two variables are added by AgenShield itself, so that
+page does not list them.
+
+**Affected versions:** `2026.6.6` through `2026.11.2`. **Fixed in:** `2026.12.0`.
+
+## How to confirm
+
+1. Check whether the file is a link:
+
+   ```bash
+   ls -la ~/.claude/settings.json
+   ```
+
+2. Check whether it is strict JSON, without printing it:
+
+   ```bash
+   python3 -m json.tool ~/.claude/settings.json >/dev/null && echo valid || echo "not strict JSON"
+   ```
+
+3. Check who owns the file and its folder. Your account should own both:
+
+   ```bash
+   ls -ld ~/.claude ~/.claude/settings.json
+   ```
+
+   If either shows `root`, give them back to your account:
+
+   ```bash
+   sudo chown "$USER":staff ~/.claude ~/.claude/settings.json
+   ```
+
+   An updated AgenShield can also give them back on its own, but only in some cases: the file must be valid JSON,
+   `~/.claude` must be a plain folder rather than a link, and your organization must not have turned off AgenShield's
+   Claude Code certificate settings. Don't wait for it.
+
+4. List the variable names in its `env` block, without their values:
+
+   ```bash
+   python3 -c 'import json,os;print(sorted(json.load(open(os.path.expanduser("~/.claude/settings.json"))).get("env",{})))'
+   ```
+
+## How to keep your settings today
+
+AgenShield leaves the file alone when it already holds both values exactly as
+AgenShield writes them. On an affected version:
+
+1. Restore your settings from your backup or dotfiles.
+2. Keep it a regular file, not a link. If a dotfiles tool manages it, add the two
+   variables below to the source file and copy it into place instead of linking.
+3. Make sure it is strict JSON: no comments, no trailing commas, saved as UTF-8
+   without a byte-order mark. Run the check in step 2 above after every edit.
+   Make sure your account owns it (step 3 above).
+4. Add both variables to its `env` block, keeping your own variables. The
+   certificate path must be the full path, with your home folder written out:
+
+   ```json
+   {
+     "env": {
+       "NODE_EXTRA_CA_CERTS": "/Users/<your-user>/.agenshield/mitm-ca.pem",
+       "CLAUDE_CODE_CERT_STORE": "bundled,system"
+     }
+   }
+   ```
+
+   `/Users/<your-user>` is the home folder of the account AgenShield was installed
+   for. The path stays the same when the certificate is renewed.
+
+If you already set `NODE_EXTRA_CA_CERTS` for your company's own certificate,
+keep a copy of that value: on affected versions AgenShield replaces it.
+
+## The fix
+
+Newer versions no longer write the two variables into your settings file (one
+exception, for older Claude Code versions, is described below). They
+put them in a file of their own in Claude Code's managed settings folder, which
+Claude Code reads for every user of the Mac:
+
+- macOS: `/Library/Application Support/ClaudeCode/managed-settings.d/agenshield-ca.json`
+- Windows: `C:\Program Files\ClaudeCode\managed-settings.d\agenshield-ca.json`
+- Linux: `/etc/claude-code/managed-settings.d/agenshield-ca.json`
+
+`NODE_EXTRA_CA_CERTS` there names a copy of the AgenShield certificate that every
+account can read: `/Library/Application Support/AgenShield/certs/mitm-ca.pem` on
+macOS, `C:\Program Files\AgenShield\certs\mitm-ca.pem` on Windows and
+`/etc/agenshield/certs/mitm-ca.pem` on Linux. The certificate is public; no key is
+stored there.
+
+- If your organization's own managed settings already set one of the variables,
+  theirs applies and AgenShield leaves it out of its file. AgenShield never edits
+  your organization's managed settings files.
+- That is fine when the value already trusts AgenShield's certificate:
+  `NODE_EXTRA_CA_CERTS` set to the machine-wide copy listed above, or
+  `CLAUDE_CODE_CERT_STORE` including `system`. Any other value is reported to
+  your administrator on the device in the Frontegg Portal ("Claude Code managed
+  settings use a different certificate"), and AgenShield shows the device as
+  degraded. **Administrators:** set `NODE_EXTRA_CA_CERTS` in your Claude Code
+  managed settings to the machine-wide copy, or remove it. Claude Code uses the
+  value exactly as written and does not expand variables, so on Windows write
+  the full path (`C:\Program Files\AgenShield\certs\mitm-ca.pem`), not
+  `%ProgramFiles%`.
+- Before Claude Code 2.1.223, when your organization also manages Claude Code
+  settings from its Claude administration settings on the web, or (Windows)
+  through a Claude Code group policy, Claude Code applies only that source's
+  variables and skips AgenShield's file. While that is so, AgenShield writes the
+  two variables into the user's settings file instead, never over a value the
+  user set, and the device shows as degraded ("Claude Code certificate settings
+  are kept in the user's settings file"). It removes them again when the device
+  no longer needs them. **Administrators:** upgrade Claude Code to 2.1.223 or
+  later, or set `managedSourcesBehavior` to `"merge"` in that managed source.
+- AgenShield cannot see settings your organization manages for Claude Code from
+  its Claude administration settings on the web (server-managed settings). If
+  those set `NODE_EXTRA_CA_CERTS`, that value applies instead of AgenShield's, and
+  nothing reports it. The same happens, reported, with a managed settings file of
+  your organization's that sets it to another file.
+  `NODE_EXTRA_CA_CERTS` names one file, so the tools Claude Code starts (MCP
+  servers, hooks, `npx` tools) then trust only your organization's file, and
+  their connections to inspected sites fail unless that file also holds
+  AgenShield's certificate. Ask your administrator to add AgenShield's
+  certificate (the machine-wide copy listed above) to that file, or to stop
+  setting the variable.
+- If your organization uses a client certificate for Claude Code and its key
+  file is encrypted, AgenShield does not distribute the key's passphrase: the
+  file above is readable by every account on the computer. **Administrators:**
+  set `CLAUDE_CODE_CLIENT_KEY_PASSPHRASE` per user, in that user's own Claude
+  Code settings or environment, or use an unencrypted key file whose permissions
+  restrict it to that user.
+- A managed value takes precedence over one in your own settings file. If you set
+  `NODE_EXTRA_CA_CERTS` yourself for another certificate, ask your administrator
+  to add that certificate for your organization.
+- AgenShield removes the two values it wrote into your settings file earlier,
+  only when they are exactly what it wrote, and keeps everything else.
+- Uninstalling removes its managed settings file, while it is still the one
+  AgenShield wrote, and the certificate copy.
+
+When AgenShield changes your settings file, to remove its earlier values, it:
+
+- leaves a settings file it cannot read as strict JSON untouched, and reports it.
+  The AgenShield app shows **Fix your Claude Code settings file**, and your
+  administrator sees **Claude Code settings file can't be read** on the device
+  in the Frontegg Portal, until the file is valid again. Claude Code does not
+  load such a file either: it reports "These settings did not load";
+- never replaces a symbolic link, never writes through a linked folder that
+  leads out of your home folder, and never writes a file with a second name (a
+  hard link). A `~/.claude` folder linked to another folder in your home, as
+  dotfiles tools set up, keeps working;
+- keeps the file's permissions and owner, and creates the file and its folder
+  for your account, never for `root`;
+- on macOS and Linux, keeps a copy of the file beside it before changing it, and
+  drops its own change when Claude Code or you saved the file since it was read.
+  A save in the last moment before AgenShield's change can still be replaced; the
+  copy beside the file holds it. On Windows these two protections are not
+  available yet;
+- removes only its own values on uninstall, and keeps yours.
+
+Your organization will also be able to turn off these variables from the
+Frontegg Portal. Until that option is available, it is on for every device.
+
+To list the variables of AgenShield's managed settings file on a Mac, without
+their values:
+
+```bash
+python3 -c 'import json;print(sorted(json.load(open("/Library/Application Support/ClaudeCode/managed-settings.d/agenshield-ca.json"))["env"]))'
+```
+
+## If the app asks you to fix your settings file
+
+The card means AgenShield could not read `~/.claude/settings.json` as strict
+JSON, found an `env` entry that is not a `{ … }` object, or could not read the
+file at all, so it left the file as it is.
+
+1. Run the check in step 2 of [How to confirm](#how-to-confirm).
+2. Remove any comments and trailing commas, and fix any other syntax error.
+   The whole file must be one JSON object.
+3. If the check says the file is valid and the card says the `env` entry is the
+   problem, make it an object of names and text values, for example
+   `"env": { "NAME": "value" }`, never a single text or a list. To see its type
+   without printing it:
+
+   ```bash
+   python3 -c 'import json,os;print(type(json.load(open(os.path.expanduser("~/.claude/settings.json"))).get("env",{})).__name__)'
+   ```
+
+   It prints `dict` when the entry is right.
+
+4. Otherwise, make sure your account owns and can read the file (step 3 of
+   [How to confirm](#how-to-confirm)).
+
+A settings file that is a link, for example one a dotfiles manager created, is
+never a reason for this card: AgenShield leaves the link as it is.
+
+The card clears on AgenShield's next check after you save the file, and your
+administrator's view clears with the device's next report.
+
+## When to escalate
+
+Contact support if your settings still change after updating, or if you need the
+option to stop AgenShield writing these variables. Include a diagnostics bundle
+(see [Collecting diagnostics](../troubleshoot/collecting-diagnostics.mdx)) and the
+output of the four checks above. Do not send the settings file itself: it can
+hold credentials.

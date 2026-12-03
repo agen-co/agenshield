@@ -1,0 +1,673 @@
+---
+title: "Deploy AgenShield with Omnissa Workspace ONE UEM"
+sidebarTitle: Workspace ONE
+icon: package-check
+description: "Deploy and remove AgenShield on Macs from Omnissa Workspace ONE UEM as an internal app with the MDM kit's seven scripts, or with the install command as a script, report on your fleet with a sensor, and sign people in from the enrollment profile with Workspace ONE's email lookup value."
+---
+
+Omnissa Workspace ONE UEM installs AgenShield best as an **internal macOS
+app**: the AgenShield permissions profile, the enrollment XML as a **Custom
+Settings** profile, the signed package, and the MDM kit's seven
+scripts, one for each script field. Installing, updating and removing AgenShield then shows
+nothing to the person at the Mac: no password dialog, no approval prompt, no
+window.
+
+## Before you start
+
+- Apple silicon Macs on macOS 14 or later, enrolled in Workspace ONE UEM with
+  Intelligent Hub.
+- From your campaign's MDM guide in the [Frontegg Portal](https://portal.frontegg.com),
+  with **Workspace ONE** chosen:
+  - for both routes, from the step **Download the permissions profile and the
+    enrollment XML**: the **permissions profile** (`permissions.mobileconfig`,
+    **Download permissions profile**), to upload, and the **enrollment XML**
+    (`custom-settings.xml`, **Download enrollment XML** or **Copy enrollment
+    XML**), to paste into **Custom Settings**;
+  - for the internal app (the **Installer package** route): the
+    [MDM kit](../../../deployment/mdm/macos/lifecycle-scripts.mdx#get-the-scripts)
+    (`AgenShield-<version>-mdm-kit.zip`);
+  - for a script instead (the **Install script** route): the install script.
+- To remove the app and the profiles in either order: AgenShield later than
+  `2026.11.2`.
+
+## 1. Add the profiles
+
+On Workspace ONE, the campaign's MDM guide gives the enrollment profile as
+the **enrollment XML**, to paste into a **Custom Settings** payload, not as a
+profile to upload. Its step **Add them in Workspace ONE** covers both. You end
+up with two macOS **Device Profiles**: the uploaded permissions profile, and a
+profile you build from the enrollment XML.
+
+Workspace ONE fixes a profile's context when it is created: a profile made as a
+User Profile cannot become a Device Profile. Delete it and create it again.
+
+### Upload the permissions profile
+
+1. **Resources → Profiles & Baselines → Profiles → Add → Upload Profile →
+   macOS**, and upload a freshly downloaded `permissions.mobileconfig`
+   (**Download permissions profile**), unsigned.
+2. Context **Device Profile**, deployment **Managed**.
+3. Assign your AgenShield smart group.
+
+It approves AgenShield and never changes, so you upload it once. Signing it
+yourself grants nothing more and turns it into a file Workspace ONE may no
+longer be able to read.
+
+<Warning>
+  **Upload a freshly downloaded profile.** Workspace ONE cannot parse a
+  `.mobileconfig` that carries a `<!DOCTYPE ...>` line: it reports an error like
+  `3840 Encountered unexpected character`, and the profile reaches the Mac
+  damaged, or not at all. Campaign profiles no longer include that line, but an
+  older download may. Check each file with `head -2`; line 2 must be
+  `<plist version="1.0">`. See
+  [Profile fails to install](../../../troubleshoot/mdm-profile-fails-to-install.mdx).
+
+This fixes a profile Workspace ONE cannot read. It does not fix a profile
+that installed with its email still reading `{EmailAddress}`; see
+[Sign people in from the profile](#sign-people-in-from-the-profile).
+
+</Warning>
+
+### Add the enrollment XML as Custom Settings
+
+The enrollment XML (`custom-settings.xml`) is one text: the AgenShield settings
+`<dict>` (the enrollment token, the settings and `UserEmail`), followed by one
+`<dict>` for each network inspection root certificate when the campaign has
+one. **Download enrollment XML** saves it; **Copy enrollment XML** copies the
+same text.
+
+1. **Resources → Profiles & Baselines → Profiles → Add → Add Profile →
+   Apple macOS → Device Profile**, deployment **Managed**, and give it the
+   **Custom Settings** payload.
+2. Paste the whole enrollment XML into it, unchanged.
+3. Select **Save & Publish**, and assign your AgenShield smart group.
+
+A whole `.mobileconfig`, with its `Configuration` wrapper, does not work in
+Custom Settings, so do not paste `enrollment.mobileconfig`.
+
+<Note>
+  Omnissa documents one payload `<dict>` per Custom Settings entry, and the
+  enrollment XML holds two or more when the campaign has a root certificate:
+  the settings, then each certificate. If Workspace ONE refuses the whole text
+  in one entry, paste each `<dict>…</dict>` from the file into its own Custom
+  Settings entry (**+**), settings first. Either way, check a pilot Mac:
+  `sudo profiles show -type configuration` lists the AgenShield settings and
+  the root certificate. To update split entries later, see
+  [Replace the profile](#replace-the-profile).
+</Note>
+
+The enrollment XML carries the enrollment token. The profile in the
+Workspace ONE MDM console therefore holds the token, and every Workspace ONE
+administrator who can open the profile can read it. On the Mac, the token lands
+in `/Library/Managed Preferences`, as with the other MDMs. See
+[Is the token a credential?](../../../deployment/campaigns.mdx#is-the-token-a-credential)
+
+Read and change the settings in the Custom Settings text box. Omnissa notes
+that a profile assigned to a smart group can show encrypted values in its
+`</>` XML view unless **Encrypt Profiles** is turned off (**Groups & Settings →
+All Settings → Devices & Users → Apple → Profiles**).
+
+If the MDM guide offers **Download enrollment profile** instead of the
+enrollment XML, your AgenShield service does not provide it yet: upload
+`enrollment.mobileconfig` as a Device Profile, the way you uploaded the
+permissions profile.
+
+### Replace the profile
+
+- **When the enrollment token or the inspection certificate changes**, such as
+  after a campaign rotation: edit the enrollment Custom Settings profile and
+  replace its text with the new enrollment XML from the MDM guide. If you split
+  the XML into one entry per `<dict>`, update the entries one by one instead:
+  - replace the settings entry with the new file's first `<dict>`;
+  - replace each certificate entry with the new file's certificate `<dict>`
+    that has the same `PayloadIdentifier`;
+  - add an entry (**+**) for each certificate the new file has and the profile
+    does not: during a root rotation there can be two or three;
+  - remove the entry of each certificate the new file no longer has.
+
+  Then select **Save & Publish**. Workspace ONE publishes only this profile
+  again, so the permissions profile and AgenShield's extensions are untouched.
+  Do the same when another enrollment setting changes, such as **Silent
+  install**.
+
+- **An uploaded profile:** Workspace ONE refuses an upload whose identifier it
+  already has ("A profile with the same identifier already exists"). Edit the
+  existing profile object and upload the new file into it.
+- **From the token-free profile:** add the enrollment Custom Settings profile,
+  with the enrollment XML of the **same campaign** as the token-free profile.
+  Right after, the same day, edit the token-free profile object and upload
+  `permissions.mobileconfig` into it: it keeps the token-free profile's
+  identifier, so the Macs replace that profile in place, and AgenShield's
+  extensions restart once. While both are on a Mac they set the same settings
+  to the same values, so the overlap does no harm. Never overlap profiles of
+  different campaigns: they set different `CampaignId` values. See
+  [Move a Mac to the two profiles](../../../deployment/mdm/macos/profile.mdx#move-a-mac-to-the-two-profiles).
+- **From the all-in-one profile:** delete the all-in-one profile object, then
+  upload the permissions profile and add the enrollment Custom Settings
+  profile. AgenShield's extensions restart once. Never assign them while the
+  all-in-one profile is still on the Macs.
+- **From an uploaded enrollment profile** (`enrollment.mobileconfig`): replace
+  it with the enrollment Custom Settings profile. Never keep both assigned:
+  they set the same settings.
+
+## 2. Add AgenShield
+
+<Tabs sync={false}>
+  <Tab title="Internal app (recommended)" icon="package">
+    1. Unzip the MDM kit.
+    2. **Resources → Apps → Native → Internal → Add → Application File**, and
+       upload `AgenShield-<version>-arm64.pkg`. When Workspace ONE asks for the
+       metadata file, upload `pkginfo/AgenShield-<version>.plist` from the kit.
+       It carries the seven scripts, so you do not need Workspace ONE Admin
+       Assistant. For a later version, open the existing AgenShield app and
+       use **Add Version**: never upload AgenShield as a second app (see
+       [Keep one AgenShield app](#keep-one-agenshield-app)).
+    3. **Details** tab: set **Blocking Applications** to none. Workspace ONE
+       selects the uploaded app by default, and the AgenShield menu bar app
+       always runs, so every install and removal would wait while someone is
+       signed in.
+    4. **Scripts** tab: check that each field holds the matching script (table
+       below), or paste it from the kit's `lifecycle/` folder. Set **Uninstall
+       Method** to **Uninstall Script**.
+    5. Assign the app to the same smart group as the profiles, with automatic
+       deployment.
+
+    Never use **Remove Packages**, **Remove Copied items** or **Remove app** as
+    the uninstall method: they delete files without switching AgenShield off,
+    and macOS then asks the user for an administrator password.
+
+  </Tab>
+  <Tab title="Script" icon="terminal">
+    1. **Resources → Scripting → Scripts → Add → macOS**, execution context **System**.
+    2. Paste the install script from your campaign's MDM guide:
+
+       ```bash
+       #!/bin/bash
+       script="$(curl -fsSL 'https://<your-backend-url>/resources/campaigns/v1/<campaign-token>/install.sh')" || exit
+       printf '%s\n' "$script" | bash
+       ```
+
+    3. Give it a timeout of at least 900 seconds.
+    4. Assign it to the same smart group as the profiles.
+
+    What its result means is on
+    [Choose how to install](../../../deployment/mdm/macos/choose-a-route.mdx#what-its-result-means):
+    a green result means installed, enrolled **or** still enrolling.
+
+  </Tab>
+</Tabs>
+
+## 3. Where the kit's scripts go
+
+The app definition in the kit fills every field. Each script is on the
+[Lifecycle scripts](../../../deployment/mdm/macos/lifecycle-scripts.mdx) page.
+
+| Workspace ONE field        | Kit script                                                                         | Exit codes in Workspace ONE                                        |
+| -------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| **Install Check Script**   | [`01-install-check.sh`](../../../deployment/mdm/macos/lifecycle-scripts.mdx#install-check)     | `0` installs; any other skips                                      |
+| **Pre-Install Script**     | [`02-pre-install.sh`](../../../deployment/mdm/macos/lifecycle-scripts.mdx#pre-install)         | `0` goes ahead; any other skips the install until a later check-in |
+| **Post Install Script**    | [`03-post-install.sh`](../../../deployment/mdm/macos/lifecycle-scripts.mdx#post-install)       | Any other than `0` shows "Installed Successfully with Warnings"    |
+| **Pre-Uninstall Script**   | [`04-pre-uninstall.sh`](../../../deployment/mdm/macos/lifecycle-scripts.mdx#pre-uninstall)     | `0` goes ahead; any other skips the removal                        |
+| **Uninstall Script**       | [`05-uninstall.sh`](../../../deployment/mdm/macos/lifecycle-scripts.mdx#uninstall)             | Any other than `0` fails the removal                               |
+| **Post Uninstall Script**  | [`06-post-uninstall.sh`](../../../deployment/mdm/macos/lifecycle-scripts.mdx#post-uninstall)   | Any other than `0` shows "Uninstall successfully with Warnings"    |
+| **Uninstall Check Script** | [`07-uninstall-check.sh`](../../../deployment/mdm/macos/lifecycle-scripts.mdx#uninstall-check) | `0` removes; any other skips                                       |
+
+Keep every setting at its default: `MODE="installcheck"` is what Workspace ONE
+expects, and a failed post-install script never makes Workspace ONE reinstall.
+
+<Warning>
+  Do not add a script of your own that stops, reloads or edits AgenShield's
+  launch settings. Unloading the background service and loading it again
+  straight away can leave it unloaded, and the Mac is unprotected until
+  AgenShield loads it again a few minutes later. The kit's scripts never touch
+  it during an install.
+</Warning>
+
+## 4. Assign
+
+Select **Save & Publish** on each profile, then assign both profiles and the
+app to the same smart group, in any order. Workspace ONE has no ordering
+between them: the Pre-Install Script waits until the profiles are on the Mac,
+so macOS never asks the user to approve AgenShield.
+
+Keep that group's membership stable: static criteria, no exclusion groups, and
+no membership that a workflow or a sensor changes. A Mac that leaves the group,
+even for one check-in, loses the profiles and the app: Workspace ONE removes
+AgenShield, then installs it again when the Mac comes back.
+
+Set Workspace ONE's **App Removal Protection** low, for example 1 to 5 devices
+in 60 minutes, so that a mistaken change holds removals for your review instead
+of reaching the fleet.
+
+Workspace ONE's desired state management installs the app again at the next
+check-in if it is removed by any other means than unassigning it.
+
+## Keep one AgenShield app
+
+Workspace ONE gives each app its own name on the Mac, and it removes an app
+from a Mac when that app is unassigned, deactivated, retired or deleted. With
+two AgenShield apps, removing one removes AgenShield itself, and the other
+installs it again at the next check-in, so the Mac keeps losing and regaining
+AgenShield.
+
+Workspace ONE runs the Uninstall Check and Pre-Uninstall scripts **of the app
+it is removing**. A fix in the app you keep never reaches the removal of
+another one.
+
+- Keep exactly one AgenShield app, and ship each new MDM kit with **Add
+  Version** on it.
+- Put the current kit's Pre-Uninstall and Uninstall Check scripts into
+  **every** AgenShield app you can still edit: active, retired and inactive
+  ones. While another AgenShield app is still assigned to the Mac they remove
+  nothing, and the log says `Another assignment still installs AgenShield`.
+  [Check the scripts on a Mac](#check-the-scripts-on-a-mac) shows whether each
+  app's copy is the current one.
+
+The scripts count an AgenShield app as assigned when Workspace ONE installs it
+on the Mac, pushes it automatically, or lets the user install it from the Hub
+catalog. An app that appears only in Workspace ONE's own retry, download or
+workflow lists holds a removal back for about a day of checks at most: each
+check counts the time since the one before, a night asleep as three hours at
+most, so on a Mac that sleeps every night that is about two working days.
+
+To retire another AgenShield app, or an older version of it, without removing
+AgenShield from your Macs:
+
+1. In that app, set the **Uninstall Check Script** and the **Pre-Uninstall
+   Script** each to:
+
+   ```bash
+   #!/bin/bash
+   exit 1
+   ```
+
+2. **Save & Publish**, and wait until the Macs have checked in once.
+3. Deactivate or delete that app.
+
+### Allow a removal while an app is assigned
+
+To remove AgenShield from Macs whose AgenShield app stays assigned (for
+example, to test a removal), set the boolean `AllowRemovalWhileAssigned` to
+`true` in the managed preferences of `com.frontegg.AgenShield`, the AgenShield
+profile's settings domain. Deliver it as a separate **Custom Settings** profile
+that holds only this key, so no AgenShield profile is updated:
+
+```xml
+<key>AllowRemovalWhileAssigned</key>
+<true/>
+```
+
+The kit's scripts and AgenShield's own uninstall then remove AgenShield even
+while another AgenShield app is assigned, and the log says
+`AllowRemovalWhileAssigned is true in the AgenShield profile`. Only a boolean
+`true` counts. Remove the profile again afterwards: while the app stays
+assigned, Workspace ONE installs AgenShield again at the next check-in. To see
+the value a Mac has:
+
+```bash
+plutil -extract AllowRemovalWhileAssigned raw "/Library/Managed Preferences/com.frontegg.AgenShield.plist"
+```
+
+The first time you deliver it, also check on one Mac that the AgenShield
+profile's own settings are still there beside it (this prints only whether the
+key is present):
+
+```bash
+plutil -extract CampaignId raw "/Library/Managed Preferences/com.frontegg.AgenShield.plist" >/dev/null && echo present
+```
+
+### Check the scripts on a Mac
+
+A script cut short on its way to the Mac runs nothing and answers that there is
+nothing to do, so a
+removal never runs from half a script. To see whether each app's scripts reached
+a Mac whole and current, list the SHA-256 of every script Workspace ONE stored
+for it, then compare each value with the
+[script's SHA-256](../../../deployment/mdm/macos/lifecycle-scripts.mdx#check-the-scripts-a-mac-received).
+The command only reads; it prints each app's name, the script's key and its
+SHA-256, never a script's text:
+
+```bash
+sudo /bin/sh -c 'c="/Library/Application Support/AirWatch/Data/Munki/Munki_Repo/catalogs/device_catalog.plist"; i=0; while n="$(plutil -extract "$i.name" raw -o - "$c" 2>/dev/null)"; do for k in installcheck_script preinstall_script postinstall_script preuninstall_script uninstall_script postuninstall_script uninstallcheck_script; do s="$(plutil -extract "$i.$k" raw -o - "$c" 2>/dev/null)" && printf "%s  %s  %s\n" "$(printf %s "$s" | shasum -a 256 | cut -c1-64)" "$k" "$n"; done; i=$((i+1)); done'
+```
+
+An app whose `preuninstall_script` or `uninstallcheck_script` value matches no
+row of the table runs an older or edited copy: put the current scripts into it,
+or retire it as described above.
+
+### An AgenShield app that is already deleted
+
+A deleted app cannot be edited, and Workspace ONE keeps its removal waiting on
+a Mac for as long as AgenShield is there: it decides that a removal is done
+from the app and its installer receipts, not from the scripts. Restarting the
+Mac does not clear it.
+
+- If that app's removal runs AgenShield's own uninstall (the kit's scripts, or
+  a script of yours that runs `agenshield uninstall`), current AgenShield
+  releases refuse it themselves while another AgenShield app is assigned: the
+  removal fails once at each check-in, by design, and AgenShield stays. Update
+  AgenShield to a current release through the app you keep.
+- If it removes AgenShield's files directly (the **Remove Packages** or
+  **Remove app** method), only Workspace ONE can clear it: ask Omnissa support
+  to remove the queued removal from the affected Macs.
+
+## 5. Verify
+
+In Workspace ONE, the app shows **Installed** for the Mac. On the Mac:
+
+```bash
+sudo tail -n 20 /Library/Logs/agenshield-mdm.log                     # the kit scripts' decisions
+sudo profiles show -type configuration | grep -i agenshield          # both profiles are installed
+systemextensionsctl list | grep frontegg | grep "activated enabled"  # both extensions, after the first sign-in
+agenshield status                                                    # running and enrolled
+```
+
+Workspace ONE's own log on the Mac is
+`/Library/Application Support/AirWatch/Data/Munki/Managed Installs/Logs/ManagedSoftwareUpdate.log`.
+The Mac appears under **Devices** in the Frontegg Portal within a few minutes.
+
+## Report on your fleet
+
+A **sensor** reports, per Mac, whether AgenShield is `current`, `outdated`,
+`missing` or `damaged` (`uninstalling` or `upgrading` while a removal or an
+update runs):
+
+1. **Resources → Scripting → Sensors → Add → macOS**.
+2. Paste the kit's
+   [inventory check](../../../deployment/mdm/macos/lifecycle-scripts.mdx#inventory-check),
+   language **Bash**, execution context **System**, response data type
+   **String**.
+3. Assign it to your AgenShield smart group.
+
+Workspace ONE stops a sensor after 30 seconds. The inventory check takes a few
+seconds; checking the app's signature is the slow part.
+
+## Remove AgenShield
+
+Remove AgenShield **through Workspace ONE**. While the app is assigned,
+Workspace ONE installs it again at the next check-in.
+
+<Tabs sync={false}>
+  <Tab title="Later than 2026.11.2">
+    Do both, in either order:
+
+    - **Remove the Mac from the app's assignment**, for example by moving it to
+      a smart group without the app. Workspace ONE runs the Uninstall Check,
+      Pre-Uninstall, Uninstall and Post Uninstall scripts. AgenShield removes
+      itself and this Mac from your device list, asking nobody anything.
+    - **Remove both AgenShield profiles from the Mac** (on a Mac with an older
+      AgenShield profile, that profile). macOS removes AgenShield's security
+      extension and network extension, asking nobody anything.
+
+    If the profiles are still installed when the app goes, Workspace ONE shows
+    the removal as complete while the extensions and the AgenShield app stay on
+    the Mac, switched off. Once the profiles are removed, macOS removes the
+    extensions and AgenShield deletes its app on its own.
+
+  </Tab>
+  <Tab title="2026.11.2 or earlier">
+    Do it in this order:
+
+    1. **Remove the AgenShield profiles from the Mac.** macOS switches
+       AgenShield's extensions off and removes them, asking nobody anything.
+    2. **Remove the Mac from the app's assignment.** The Pre-Uninstall Script
+       waits until macOS has removed the extensions, so if Workspace ONE gets
+       there first, the removal simply runs at a later check-in.
+
+    <Warning>
+      Removing the profiles while one of these versions is installed can make
+      macOS ask the signed-in user to approve AgenShield again. Update
+      AgenShield first, then remove the profiles, then the app.
+    </Warning>
+
+  </Tab>
+</Tabs>
+
+Installed with the script route instead? Run the kit's
+[remove script](../../../deployment/mdm/macos/lifecycle-scripts.mdx#remove) as a
+**Resources → Scripting → Scripts** script, context **System**, timeout at least 900
+seconds.
+
+<Note>
+  Workspace ONE runs Scripts and sensors through its Intelligent Hub. While an
+  AgenShield app is still assigned to the Mac, AgenShield refuses an
+  `agenshield uninstall` they run, as it refuses a removal of another
+  AgenShield app. Remove the assignment first, or
+  [allow the removal](#allow-a-removal-while-an-app-is-assigned).
+</Note>
+
+## Sign people in from the profile
+
+With **Workspace ONE** chosen in the Portal's MDM guide, the `UserEmail` key in
+the enrollment XML carries `{EmailAddress}`, a
+Workspace ONE lookup value that it fills in with the email of the Mac's
+enrolled user when it delivers the profile. It works only when:
+
+- the enrollment Custom Settings profile is a **Device Profile** (step 1);
+- the Mac's enrolled user has an email address in Workspace ONE. A Mac with no
+  user, or a user with no email, gets no email, and its people sign in as
+  usual.
+
+Omnissa's own Custom Settings samples use lookup values such as
+`{EmailAddress}`, but Omnissa's list of lookup values does not name Custom
+Settings. Check it on a pilot Mac with an enrolled user before you roll out:
+
+```bash
+plutil -extract UserEmail raw '/Library/Managed Preferences/com.frontegg.AgenShield.plist'
+```
+
+It must print that user's email. It prints personal data: read it on the Mac
+only.
+
+`DeviceName` is left out on purpose. Workspace ONE's `{DeviceFriendlyName}` is
+the label the device has in your MDM console, which administrators set and
+change, not the Mac's computer name, so the Mac keeps its own name.
+
+If it prints `{EmailAddress}`, Workspace ONE delivered the settings without
+filling it in. AgenShield ignores that value and keeps the normal sign-in.
+Check the Mac's enrolled user and that user's email, then edit the enrollment
+Custom Settings profile and select **Save & Publish** so Workspace ONE delivers
+it again. See
+[The profile's email is not used](../../../troubleshoot/mdm-user-email-not-resolved.mdx).
+
+What the Mac does with the email, and how to check a Mac, is on
+[Sign people in from the profile](../../../deployment/mdm/macos/user-identity.mdx).
+
+## Troubleshooting
+
+Start with the kit's log; the decision and its reason are on one line each:
+
+```bash
+sudo cat /Library/Logs/agenshield-mdm.log
+```
+
+Macs that ran the Workspace ONE kit before it became the MDM kit log to
+`/Library/Logs/agenshield-workspace-one.log`. Both logs are in the
+[diagnostics bundle](../../../troubleshoot/collecting-diagnostics.mdx).
+
+### Installing
+
+<AccordionGroup>
+  <Accordion title="The install is skipped at every check-in: no profile approves AgenShield">
+    **Why:** the Pre-Install Script waits for the AgenShield profile. The log
+    says `no configuration profile approves both of AgenShield's system extensions yet`.
+
+    **Fix:** assign both profiles to the same smart group, then check them in
+    **Devices → Profiles**.
+
+  </Accordion>
+  <Accordion title="The install is skipped at every check-in: no profile carries the token">
+    **Why:** no profile on the Mac carries the enrollment token (only the
+    permissions profile, or the token-free profile, is there), so AgenShield
+    would install but never enroll. The log says
+    `install the AgenShield all-in-one profile (agenshield.mobileconfig) from the campaign before this app`.
+    On a Mac with the permissions profile, that line asks for the enrollment
+    XML, not the all-in-one profile.
+
+    <Warning>
+      Never push the all-in-one profile next to the permissions profile: the
+      Mac would hold two copies of the system extension approval, and removing
+      either one later strips the approval. See
+      [When the log names the all-in-one profile](../../../deployment/mdm/macos/lifecycle-scripts.mdx#when-the-log-names-the-all-in-one-profile).
+    </Warning>
+
+    **Fix:** assign the enrollment Custom Settings profile from your campaign
+    to the same smart group (from the token-free profile, see
+    [Replace the profile](#replace-the-profile)). The install runs at the next
+    check-in.
+
+  </Accordion>
+  <Accordion title="The install is skipped while someone is signed in">
+    **Why:** AgenShield is listed as a blocking application, so the install only
+    runs at the login window.
+
+    **Fix:** set **Blocking Applications** to none.
+
+  </Accordion>
+  <Accordion title="Installed with a warning, and the Mac is not in the Frontegg Portal">
+    **Why:** the Mac's enrollment was refused (the campaign is revoked, or the
+    profile belongs to another organization), or AgenShield never answered after
+    the install.
+
+    **Fix:** read the reason in the log. Paste the enrollment settings from the
+    right campaign into the Custom Settings profile, select **Save & Publish**,
+    then reinstall.
+
+  </Accordion>
+  <Accordion title="Installed with a warning: the background service is not loaded">
+    **Why:** another script on the Mac reloaded or edited AgenShield's launch
+    settings.
+
+    **Fix:** remove scripts that stop, reload or edit AgenShield from your
+    Workspace ONE configuration. AgenShield loads its service again within a few
+    minutes. See
+    [Service missing after a managed install](../../../troubleshoot/service-not-running-after-managed-install.mdx).
+
+  </Accordion>
+  <Accordion title="The Mac installs but never enrolls: the device is already registered">
+    **Why:** AgenShield was removed earlier without being released from your
+    organization.
+
+    **Fix:** current releases replace that registration on their own once it
+    has been offline for 15 minutes: the post-install log then reads
+    `pending-replacement`, and the Mac enrolls without another install. If the
+    log reads `already-registered`, the replacement could not run: remove the
+    device in the Frontegg Portal (**Devices**), then reinstall. See
+    [The sign-in link never appears](../../../troubleshoot/no-sign-in-link.mdx).
+
+  </Accordion>
+  <Accordion title="The Mac asks people to sign in although the profile names its user">
+    **Why:** Workspace ONE delivered the profile's email lookup value unfilled,
+    usually because the Mac has no enrolled user or that user has no email.
+
+    **Fix:** see [Sign people in from the profile](#sign-people-in-from-the-profile)
+    and [The profile's email is not used](../../../troubleshoot/mdm-user-email-not-resolved.mdx).
+    Enrollment and protection are unaffected.
+
+  </Accordion>
+  <Accordion title="The profile upload is refused: the identifier already exists">
+    **Why:** Workspace ONE already has a profile with the same identifier.
+
+    **Fix:** see [Replace the profile](#replace-the-profile).
+
+  </Accordion>
+</AccordionGroup>
+
+### Removing
+
+<AccordionGroup>
+  <Accordion title="AgenShield is removed and installed again, over and over">
+    **Why:** Workspace ONE is removing one AgenShield app while another one, or
+    the same app through a group the Mac keeps leaving and rejoining, installs
+    it again. A current kit holds the first case back; the log then says
+    `Another assignment still installs AgenShield (<app>) - nothing to remove`.
+
+    **Fix:** put the current kit's Pre-Uninstall and Uninstall Check scripts
+    into every AgenShield app you can still edit, keep one AgenShield app and
+    retire the others as [Keep one AgenShield app](#keep-one-agenshield-app)
+    shows, and keep the assignment group stable. See
+    [AgenShield is removed and reinstalled](../../../troubleshoot/mdm-removes-and-reinstalls-agenshield.mdx).
+
+  </Accordion>
+  <Accordion title="The removal is skipped: the assignments could not be read">
+    **Why:** the Uninstall Check found Workspace ONE's list of this Mac's apps
+    but could not read it, so it removed nothing. The log says
+    `This Mac's Workspace ONE assignments could not be read`.
+
+    **Fix:** nothing, usually: the check runs again at the next check-in. A list
+    that stays unreadable for about a day of checks no longer holds the removal
+    back: the log then says `WS1-GUARD-UNKNOWN`, once. Each check counts the time
+    since the one before, a night asleep or a shutdown as three hours at most,
+    so a Mac that sleeps every night gets there after about two working days,
+    not one calendar day. The log line names the files the check read; include
+    it when you contact support.
+
+  </Accordion>
+  <Accordion title="The removal is skipped: AgenShield is only in Workspace ONE's retry or workflow lists">
+    **Why:** Workspace ONE still lists AgenShield among the installs it retries,
+    downloads or runs from a workflow on this Mac, though no assignment installs
+    it. The log says
+    `Another assignment still installs AgenShield (<app> - only in the Hub's retry or workflow lists)`.
+
+    **Fix:** nothing: after about a day of such checks, counted the same way,
+    the removal goes ahead and the log says `WS1-GUARD-STALE`, once. To remove it sooner,
+    [allow the removal](#allow-a-removal-while-an-app-is-assigned).
+
+  </Accordion>
+  <Accordion title="The removal is skipped at every check-in: remove the profile first">
+    **Why:** AgenShield `2026.11.2` or earlier. Its extensions are still on the
+    Mac, and only the profile's removal takes them away silently. The log says
+    `remove the AgenShield configuration profile from this Mac first`.
+
+    **Fix:** remove the AgenShield profiles from the Mac. The removal runs at
+    the next check-in.
+
+  </Accordion>
+  <Accordion title="The removal fails and AgenShield stays installed">
+    **Why:** this Mac could not be removed from your device list, usually because
+    it was offline. The uninstall removes AgenShield only after that succeeds.
+
+    **Fix:** check that the Mac can reach the network. Workspace ONE tries again
+    at the next check-in. Do not remove AgenShield another way: the device would
+    stay registered, and the next install on the Mac would be refused.
+
+  </Accordion>
+  <Accordion title="macOS asked for a password during a removal">
+    **Why:** the removal did not use the kit's scripts, it used another
+    Uninstall Method, or AgenShield `2026.11.2` or earlier was removed while the
+    profiles were installed.
+
+    **Fix:** use the kit's scripts with **Uninstall Script**. With an earlier
+    version, remove the profiles first.
+
+  </Accordion>
+  <Accordion title="The removal is complete, but AgenShield.app is still there">
+    **Why:** the AgenShield profiles are still installed, so AgenShield's
+    extensions stay on the Mac, switched off, and the app with them.
+
+    **Fix:** remove the AgenShield profiles. macOS removes the extensions and
+    AgenShield deletes the app on its own.
+
+  </Accordion>
+  <Accordion title="AgenShield's extensions show 'waiting to uninstall on reboot'">
+    **Why:** macOS removed the extensions and deletes their files at the next
+    restart.
+
+    **Fix:** nothing to do.
+
+  </Accordion>
+</AccordionGroup>
+
+More removal cases are on
+[Lifecycle scripts](../../../deployment/mdm/macos/lifecycle-scripts.mdx#troubleshooting).
+
+## Next
+
+<Columns cols={2}>
+  <Card title="Lifecycle scripts" icon="file-code" href="../../../deployment/mdm/macos/lifecycle-scripts.mdx">
+    What each of the seven scripts does, and each script to copy.
+  </Card>
+  <Card title="The AgenShield profiles" icon="file-badge" href="../../../deployment/mdm/macos/profile.mdx">
+    What each profile payload approves.
+  </Card>
+</Columns>

@@ -1,0 +1,3867 @@
+---
+title: "Install and remove scripts for any MDM"
+sidebarTitle: Lifecycle scripts
+icon: file-code
+description: "Seven optional scripts that let your MDM check, install, confirm and remove AgenShield on Macs without asking anyone anything. What each script does, its exit codes and settings, and the script to copy."
+---
+
+Your MDM installs AgenShield from its signed package. These seven scripts tell
+your MDM when a Mac needs that package, hold the install until it can run
+silently, confirm the result, and remove AgenShield again. Nobody at the Mac is
+asked anything.
+
+The scripts are the same for every MDM. Your MDM's page says which field each
+one goes in.
+
+<Note>
+  You need these scripts only when your MDM installs the **package**. If your MDM
+  runs the install command instead, the command reports its own result: see
+  [Choose how to install](../../../deployment/mdm/macos/choose-a-route.mdx).
+</Note>
+
+## Before you start
+
+- Macs with Apple silicon on macOS 14 or later.
+- The **permissions profile** and the **enrollment profile** from your
+  campaign, assigned on the device channel. The package carries no enrollment
+  token, so the enrollment profile must supply it. Macs that already run the
+  all-in-one profile need nothing more. See
+  [The AgenShield profiles](../../../deployment/mdm/macos/profile.mdx).
+- The AgenShield package of the version you deploy, or the MDM kit, which
+  holds it.
+- To remove the app and the profiles in either order: AgenShield later than
+  `2026.11.2`.
+
+### When the log names the all-in-one profile
+
+<Warning>
+  The pre-install and post-install scripts, and the kit's `README.txt`, still
+  name the all-in-one profile, for example
+  `install the AgenShield all-in-one profile (agenshield.mobileconfig) from the campaign before this app`,
+  `push the AgenShield all-in-one profile (agenshield.mobileconfig) from the campaign again`
+  and `the AgenShield all-in-one profile is not installed yet`. On a Mac set up
+  with the two profiles, these lines mean the **enrollment profile** is missing
+  or unreadable: push the enrollment profile (`enrollment.mobileconfig`) or, on
+  Workspace ONE, the enrollment XML. Never push the all-in-one profile next to
+  the permissions profile: the Mac would hold two copies of the system
+  extension approval, and removing either one later strips the approval.
+</Warning>
+
+## The scripts at a glance
+
+| Script                              | Your MDM runs it             | Exit `0` means                  | Any other exit means          | Changes the Mac           |
+| ----------------------------------- | ---------------------------- | ------------------------------- | ----------------------------- | ------------------------- |
+| [Install check](#install-check)     | Before it decides to install | Install needed (default `MODE`) | Installed and current         | No                        |
+| [Pre-install](#pre-install)         | Just before the package      | The install goes ahead          | The install waits for a retry | No                        |
+| [Post-install](#post-install)       | Just after the package       | Installed and enrolled          | Installed, with a warning     | No                        |
+| [Pre-uninstall](#pre-uninstall)     | Just before the removal      | The removal goes ahead          | The removal waits for a retry | No                        |
+| [Uninstall](#uninstall)             | To remove AgenShield         | Removed                         | Not removed, retry later      | Yes: removes AgenShield   |
+| [Post-uninstall](#post-uninstall)   | Just after the removal       | Nothing is left                 | Removed, with a warning       | Clears installer receipts |
+| [Uninstall check](#uninstall-check) | Before it decides to remove  | Removal needed                  | Nothing to remove             | No                        |
+
+Every script:
+
+- runs as root (your MDM's page shows the setting, where there is one);
+- never asks anyone anything, and never opens a window;
+- never prints or logs the enrollment token;
+- is safe to run again, any number of times;
+- writes each decision to your MDM's log and to
+  `/Library/Logs/agenshield-mdm.log`, with a timestamp;
+- is plain ASCII; the pre-install and post-install scripts stay under 15,000
+  characters, below Intune's limit for those fields;
+- runs nothing when it arrives cut short: it answers that there is nothing to
+  do, so your MDM neither installs nor removes anything.
+
+<Warning>
+  Use only these scripts around the package. A script that stops AgenShield,
+  reloads its background service or edits its launch settings can leave the Mac
+  unprotected for minutes. The package already upgrades AgenShield in place.
+  If you copied earlier versions of these scripts from this documentation,
+  replace them with the ones below.
+</Warning>
+
+## Where each script goes
+
+Exit codes mean different things in different MDMs. Your MDM's page gives the
+exact field and the one setting to change, if any.
+
+| MDM                                                  | Install check                                                          | Pre-install and post-install               | Uninstall                                   |
+| ---------------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------ | ------------------------------------------- |
+| [Microsoft Intune](../../../deployment/mdm/macos/intune.mdx)     | Not a script: detection by bundle ID. For reports, the inventory check | Pre-install and post-install script fields | [Remove](#remove), as a shell script        |
+| [Jamf Pro](../../../deployment/mdm/macos/jamf.mdx)               | Not a field: for reports, an extension attribute                       | The install policy's Scripts payload       | [Remove](#remove), in a policy              |
+| [Jamf Now](../../../deployment/mdm/macos/jamf.mdx#jamf-now)      | Not available                                                          | Not available: the package alone           | [Remove](#remove), run as root on the Mac   |
+| [Workspace ONE](../../../deployment/mdm/macos/workspace-one.mdx) | Install Check Script                                                   | Pre-Install and Post Install Script fields | Uninstall Script field, with the other four |
+| [JumpCloud](../../../deployment/mdm/macos/jumpcloud.mdx)         | Not available: the inventory check, as a command                       | Not available: use the install command     | [Remove](#remove), as a command             |
+| [Mosyle](../../../deployment/mdm/macos/mosyle.mdx)               | Not available: the inventory check, as a Custom Command                | Not available: use the install command     | [Remove](#remove), as a Custom Command      |
+| [Any other MDM](../../../deployment/mdm/macos/other-mdms.mdx)    | Answer two questions                                                   | Answer two questions                       | A root script                               |
+
+## Get the scripts
+
+Either way gives you the same files:
+
+- **Download the MDM kit** for the version you deploy. Releases later than
+  `2026.11.2` publish it next to the package, at a fixed address:
+
+  ```text
+  https://assets.frontegg.com/agenshield/v<version>/AgenShield-<version>-mdm-kit.zip
+  ```
+
+  It holds the package, the seven scripts in `lifecycle/`, the two variants
+  below in `variants/`, and a ready-made app definition for Workspace ONE in
+  `pkginfo/`. `checksums.sha256` in the same folder lists its SHA-256.
+
+- **Copy a script** from its **Script** tab below.
+
+## Check the scripts a Mac received
+
+A script your MDM cut short (a script field with a size limit, a paste that
+stopped early) runs nothing and answers that there is nothing to do: no removal, and no install in the install
+check's `MODE`. To check that a Mac received each
+script whole and unchanged, compare its SHA-256 with the value below. Each value
+is of the script's text without its final newline, as MDMs store a script
+field. The install check, pre-install and post-install values hold for their
+default settings: a setting you changed gives another value. The other four
+scripts have no settings.
+
+| Script                  | Field (metadata key)    | SHA-256, without the final newline                                 |
+| ----------------------- | ----------------------- | ------------------------------------------------------------------ |
+| `01-install-check.sh`   | `installcheck_script`   | `cfa01c3c6964bc97355c5a41ddce5750e85c5e20548a8a16b4cda61a0ab86936` |
+| `02-pre-install.sh`     | `preinstall_script`     | `6f167a93ed8ac57995360e604b05b17f7d51debe62544ac079e8366a09b518fe` |
+| `03-post-install.sh`    | `postinstall_script`    | `1bb5b78a79c41c60883bab0e591d5f09ee17e1dd8089e5c5f1e56942e2403317` |
+| `04-pre-uninstall.sh`   | `preuninstall_script`   | `8879e697f8259f7c71642f7662e782d2c75fc73a596483ed9f6b9e89464b1673` |
+| `05-uninstall.sh`       | `uninstall_script`      | `e505a087839ebc1259e1dc6fd56bc74e9c2d4ec3d754da1be555bf8fbb1a4409` |
+| `06-post-uninstall.sh`  | `postuninstall_script`  | `1ee9e00e1bbf22fd32c9abc3da59e194d461ef4ce1a5516d5862750c10247fb1` |
+| `07-uninstall-check.sh` | `uninstallcheck_script` | `e6a454b9c67f36305f329b4dafc45967312d7287e6b97fd6abe042bd9aab729e` |
+| `inventory-check.sh`    | Not used                | `f523029cf0a868772500d6a1becc27666ffac3135016db5ee49beea5b1984f2d` |
+| `remove.sh`             | Not used                | `24676ca5a5c0e1f27026753629bba3821dab2fa5341d0de3ecc834a16ad82513` |
+
+For a script file you have, the same value is:
+
+```bash
+printf '%s' "$(cat 07-uninstall-check.sh)" | shasum -a 256
+```
+
+To read the values a Workspace ONE Mac received, see
+[Check the scripts on a Mac](../../../deployment/mdm/macos/workspace-one.mdx#check-the-scripts-on-a-mac).
+
+## Install check
+
+Tells your MDM whether this Mac needs the AgenShield package.
+
+<Tabs sync={false}>
+  <Tab title="What it does" icon="list-checks">
+    Asks for the install when:
+
+    - AgenShield is missing.
+    - Its signature fails, or a part of it is missing.
+    - Only the switched-off app of a removal is left.
+    - It is older than `MIN_VERSION`.
+
+    It never asks while a removal is running, or while AgenShield updates
+    itself. It logs only when its answer changes.
+
+    **Settings**
+
+    - `MIN_VERSION`: the oldest version you accept, such as `2026.11.0`. Empty
+      by default, so any version passes. A newer version always passes, because
+      AgenShield updates itself.
+    - `MODE`: how your MDM reads the answer. Your MDM's page gives the value.
+      It is set on line 2 of the script, `{ MODE="installcheck"; … }`: change
+      only the word in quotes. A copy cut short then still answers "nothing to
+      do" in your `MODE`.
+
+    | `MODE`                   | Install needed                                                  | Installed and current                        |
+    | ------------------------ | --------------------------------------------------------------- | -------------------------------------------- |
+    | `installcheck` (default) | Exit `0`                                                        | Exit `1`                                     |
+    | `audit`                  | Exit `1`                                                        | Exit `0`                                     |
+    | `attribute`              | Prints `<result>missing</result>`, `outdated` or `damaged` the same way, exits `0` | Prints `<result>current</result>`, exits `0` |
+    | `value`                  | Prints `missing`, `outdated` or `damaged`, exits `0`            | Prints `current`, exits `0`                  |
+
+    `attribute` is for MDMs that read a `<result>` tag. `value` is for MDMs
+    that store whatever the script prints, such as an Intune custom attribute;
+    the [inventory check](#inventory-check) is this script with `value` set.
+    While a removal runs, the last two print `uninstalling`; while AgenShield
+    updates itself, `upgrading`.
+
+  </Tab>
+  <Tab title="Script" icon="code">
+
+```bash 01-install-check.sh
+#!/bin/bash
+{ MODE="installcheck"; kit_script_whole=0; trap '[ "$kit_script_whole" = 1 ] || { [ "$MODE" != audit ] || exit 0; exit 1; }' EXIT; }
+# AgenShield MDM kit - Install Check. Tells your MDM whether this Mac needs the AgenShield package. Read-only.
+# MODE, set on line 2, sets how your MDM reads the answer (a copy cut short answers "nothing to do" in it):
+#   installcheck  exit 0 = install needed, exit 1 = installed and current (the default)
+#   audit         exit 0 = installed and current, exit 1 = install needed
+#   attribute     prints <result>STATE</result> and exits 0
+#   value         prints STATE alone and exits 0
+# STATE is current, outdated, missing, damaged, uninstalling or upgrading. Runs in a few seconds (the signature check is
+# the slow part).
+
+# One block, read whole before any of it runs: a copy cut short anywhere runs nothing and exits 1.
+{
+kit_script_whole=1
+export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+exec </dev/null
+
+MIN_VERSION=""
+
+APP_PATH="/Applications/AgenShield.app"
+INFO_PLIST="$APP_PATH/Contents/Info.plist"
+CLI_PATH="/Library/AgenShield/bin/agenshield"
+SERVICE_PLIST="/Library/LaunchDaemons/com.frontegg.AgenShield.daemon.plist"
+UNINSTALL_PENDING_RECORD="/Library/Preferences/com.frontegg.AgenShield.uninstall-pending.plist"
+BUNDLE_ID="com.frontegg.AgenShield"
+TEAM_ID="3R2X6557U2"
+UNINSTALL_RUNNING_MARKER="/var/run/agenshield-mdm-uninstall.pid"
+# Written by the Workspace ONE kit before it became the MDM kit; read so a removal it started is still seen.
+EARLIER_UNINSTALL_RUNNING_MARKER="/var/run/agenshield-workspace-one-uninstall.pid"
+# AgenShield's own upgrade (JSON with its pid) and its package's install (a deadline).
+UPGRADE_LOCK="/var/run/com.frontegg.AgenShield.upgrade.lock"
+INSTALL_MARKER="/var/db/com.frontegg.AgenShield.lifecycle/installing"
+UPGRADE_LOCK_MAX_AGE_SECONDS=7200
+UPGRADE_CHILD_MAX_AGE_SECONDS=86400
+LOG_FILE="/Library/Logs/agenshield-mdm.log"
+LAST_RESULT_FILE="/var/run/agenshield-mdm-install-check.last"
+STAGE="install-check"
+
+# In the attribute and value modes the output is the answer itself, so the log line goes to the log file only.
+log_line() {
+    local stamped_line
+    stamped_line="$(date -u +%Y-%m-%dT%H:%M:%SZ) [$STAGE] $*"
+    case "$MODE" in
+        attribute | value) ;;
+        *) echo "$stamped_line" ;;
+    esac
+    { echo "$stamped_line" >>"$LOG_FILE"; } 2>/dev/null
+}
+
+log_when_changed() {
+    local result_line="$1"
+    if [ "$(cat "$LAST_RESULT_FILE" 2>/dev/null)" = "$result_line" ]; then
+        case "$MODE" in
+            attribute | value) ;;
+            *) echo "$result_line" ;;
+        esac
+        return
+    fi
+    { echo "$result_line" >"$LAST_RESULT_FILE"; } 2>/dev/null
+    log_line "$result_line"
+}
+
+read_app_key() {
+    if [ -f "$INFO_PLIST" ]; then
+        /usr/libexec/PlistBuddy -c "Print :$1" "$INFO_PLIST" 2>/dev/null
+    fi
+}
+
+# Compares numeric dot lists part by part (missing parts are 0): prints -1, 0 or 1.
+compare_numbers() {
+    local left_parts right_parts part_index left_part right_part
+    IFS=. read -r -a left_parts <<<"$1"
+    IFS=. read -r -a right_parts <<<"$2"
+    for part_index in 0 1 2 3; do
+        left_part="${left_parts[part_index]:-0}"
+        right_part="${right_parts[part_index]:-0}"
+        if [ "$left_part" -gt "$right_part" ]; then
+            echo 1
+            return
+        fi
+        if [ "$left_part" -lt "$right_part" ]; then
+            echo -1
+            return
+        fi
+    done
+    echo 0
+}
+
+# AgenShield's release order: the CalVer base first; then a stable release above every pre-release of its base;
+# then, between pre-releases of one base, the later build stamp (alpha < beta < rc only on an equal stamp).
+version_at_least() {
+    local installed_base="${1%%-*}" minimum_base="${2%%-*}" installed_pre="" minimum_pre="" order
+    local installed_stamp minimum_stamp
+    [ "$installed_base" = "$1" ] || installed_pre="${1#*-}"
+    [ "$minimum_base" = "$2" ] || minimum_pre="${2#*-}"
+    if ! [[ "$installed_base" =~ ^[0-9]+(\.[0-9]+)*$ ]] || ! [[ "$minimum_base" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+        return 1
+    fi
+    order="$(compare_numbers "$installed_base" "$minimum_base")"
+    [ "$order" = "0" ] || { [ "$order" = "1" ]; return; }
+    [ -n "$installed_pre" ] || return 0
+    [ -n "$minimum_pre" ] || return 1
+    installed_stamp="$(sed -E 's/^(alpha|beta|rc)\.?//' <<<"$installed_pre")"
+    minimum_stamp="$(sed -E 's/^(alpha|beta|rc)\.?//' <<<"$minimum_pre")"
+    if ! [[ "$installed_stamp" =~ ^[0-9]+(\.[0-9]+)*$ ]] || ! [[ "$minimum_stamp" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+        return 1
+    fi
+    order="$(compare_numbers "$installed_stamp" "$minimum_stamp")"
+    [ "$order" = "0" ] || { [ "$order" = "1" ]; return; }
+    [ "$(channel_rank "$installed_pre")" -ge "$(channel_rank "$minimum_pre")" ]
+}
+
+channel_rank() {
+    case "$1" in
+        alpha*) echo 0 ;;
+        beta*) echo 1 ;;
+        rc*) echo 2 ;;
+        *) echo 3 ;;
+    esac
+}
+
+uninstall_is_running() {
+    local marker_file uninstall_pid
+    for marker_file in "$UNINSTALL_RUNNING_MARKER" "$EARLIER_UNINSTALL_RUNNING_MARKER"; do
+        uninstall_pid="$(cat "$marker_file" 2>/dev/null)"
+        [ -n "$uninstall_pid" ] && kill -0 "$uninstall_pid" 2>/dev/null && return 0
+    done
+    return 1
+}
+
+# AgenShield's own upgrade or install is running: the root-owned upgrade lock names its live child, AgenShield's or the
+# installer (the child's start time as the lock recorded it holds it through sleep for a day; an older lock without one
+# counts for UPGRADE_LOCK_MAX_AGE_SECONDS), or the root-owned install marker is due within that bound while an installer
+# runs. Anything else (a stale, planted or linked file, a reused pid, a marker a failed install left) is ignored.
+agenshield_upgrade_running() {
+    local now lock_time lock_json lock_pid recorded_start live_start deadline
+    now="$(date +%s)"
+    if [ -f "$UPGRADE_LOCK" ] && [ ! -L "$UPGRADE_LOCK" ] && [ "$(stat -f %u "$UPGRADE_LOCK" 2>/dev/null)" = "0" ]; then
+        lock_time="$(stat -f %m "$UPGRADE_LOCK" 2>/dev/null)"
+        # The lock is one line of JSON; its fields are read without a JSON tool.
+        lock_json="$(head -c 4096 "$UPGRADE_LOCK" 2>/dev/null)"
+        lock_pid="$(sed -nE 's/.*"pid"[[:space:]]*:[[:space:]]*([0-9]{1,10})([^0-9].*)?$/\1/p' <<<"$lock_json" | head -n 1)"
+        recorded_start="$(sed -nE 's/.*"pidStartedAt"[[:space:]]*:[[:space:]]*([0-9]{10,16})([^0-9].*)?$/\1/p' <<<"$lock_json" | head -n 1)"
+        if [[ "$lock_time" =~ ^[0-9]{1,12}$ && "$lock_pid" =~ ^[1-9][0-9]{0,9}$ ]] && kill -0 "$lock_pid" 2>/dev/null; then
+            case "$(ps -o comm= -p "$lock_pid" 2>/dev/null)" in
+                *agenshield* | */installer | installer)
+                    if [ -z "$recorded_start" ]; then
+                        [ $((now - lock_time)) -lt "$UPGRADE_LOCK_MAX_AGE_SECONDS" ] && return 0
+                    else
+                        live_start="$(LC_ALL=C TZ=UTC0 ps -o lstart= -p "$lock_pid" 2>/dev/null | sed 's/[[:space:]]*$//')"
+                        live_start="$(LC_ALL=C TZ=UTC0 date -j -f '%a %b %e %T %Y' "$live_start" +%s 2>/dev/null)"
+                        [[ "$live_start" =~ ^[0-9]{1,12}$ ]] && [ $((live_start - recorded_start / 1000)) -le 2 ] &&
+                            [ $((recorded_start / 1000 - live_start)) -le 2 ] &&
+                            [ $((now - lock_time)) -lt "$UPGRADE_CHILD_MAX_AGE_SECONDS" ] && return 0
+                    fi
+                    ;;
+            esac
+        fi
+    fi
+    [ -f "$INSTALL_MARKER" ] && [ ! -L "$INSTALL_MARKER" ] && [ "$(stat -f %u "$INSTALL_MARKER" 2>/dev/null)" = "0" ] &&
+        { pgrep -qx installer || pgrep -qx Installer; } || return 1
+    deadline="$(head -c 32 "$INSTALL_MARKER" 2>/dev/null | tr -d '[:space:]')"
+    [[ "$deadline" =~ ^[0-9]{1,12}$ ]] && [ "$deadline" -gt "$now" ] &&
+        [ $((deadline - now)) -le "$UPGRADE_LOCK_MAX_AGE_SECONDS" ]
+}
+
+detect_state() {
+    local bundle_id signing_team
+
+    if uninstall_is_running; then
+        echo "uninstalling"
+        return
+    fi
+    # AgenShield's own upgrade swaps the app while it runs: never read that moment as missing or damaged.
+    if agenshield_upgrade_running; then
+        echo "upgrading"
+        return
+    fi
+    if [ ! -d "$APP_PATH" ]; then
+        echo "missing"
+        return
+    fi
+    if [ -f "$UNINSTALL_PENDING_RECORD" ] && [ ! -f "$SERVICE_PLIST" ]; then
+        echo "uninstalled (only the inactive app waits for the AgenShield profile's removal)"
+        return
+    fi
+    bundle_id="$(read_app_key CFBundleIdentifier)"
+    signing_team="$(codesign -dv "$APP_PATH" 2>&1 | awk -F= '/^TeamIdentifier=/ {print $2}')"
+    if [ "$bundle_id" != "$BUNDLE_ID" ] || [ "$signing_team" != "$TEAM_ID" ] || [ ! -x "$CLI_PATH" ] ||
+        [ ! -f "$SERVICE_PLIST" ] || ! codesign --verify --deep --strict "$APP_PATH" >/dev/null 2>&1; then
+        echo "damaged"
+        return
+    fi
+    if [ -n "$MIN_VERSION" ] && ! version_at_least "$INSTALLED_VERSION" "$MIN_VERSION"; then
+        echo "outdated"
+        return
+    fi
+    echo "current"
+}
+
+case "$MODE" in
+    installcheck | audit | attribute | value) ;;
+    *)
+        echo "MODE must be installcheck, audit, attribute or value, not \"$MODE\"" >&2
+        exit 2
+        ;;
+esac
+
+INSTALLED_VERSION="$(read_app_key CFBundleShortVersionString)"
+STATE="$(detect_state)"
+
+# The short state an inventory reads: the uninstalled state with only the inactive app left counts as missing.
+case "$STATE" in
+    uninstalled*) REPORTED_STATE="missing" ;;
+    *) REPORTED_STATE="$STATE" ;;
+esac
+
+case "$STATE" in
+    current | uninstalling | upgrading)
+        INSTALL_NEEDED="false"
+        log_when_changed "AgenShield ${INSTALLED_VERSION:-not installed}: $STATE - no install needed"
+        ;;
+    *)
+        INSTALL_NEEDED="true"
+        log_when_changed "AgenShield ${INSTALLED_VERSION:-not installed}: $STATE - install needed"
+        ;;
+esac
+
+case "$MODE:$INSTALL_NEEDED" in
+    installcheck:true | audit:false) exit 0 ;;
+    installcheck:false | audit:true) exit 1 ;;
+    attribute:*) echo "<result>$REPORTED_STATE</result>" ;;
+    value:*) echo "$REPORTED_STATE" ;;
+esac
+exit 0
+}
+```
+
+  </Tab>
+</Tabs>
+
+<Warning>
+  With the wrong `MODE`, your MDM either skips every Mac that needs AgenShield or
+  installs it again at every check-in.
+</Warning>
+
+## Pre-install
+
+Holds the install, before anything changes, until the Mac can take it silently.
+
+<Tabs sync={false}>
+  <Tab title="What it does" icon="list-checks">
+    Lets the install go ahead only when:
+
+    - The Mac has Apple silicon and macOS 14 or later.
+    - The startup disk has 2 GB free.
+    - No AgenShield removal is running, and AgenShield is not updating itself.
+    - A profile approves both AgenShield extensions.
+    - A profile has delivered the enrollment token: the enrollment profile, or
+      the older all-in-one profile. The log calls it the all-in-one profile
+      either way; see
+      [When the log names the all-in-one profile](#when-the-log-names-the-all-in-one-profile).
+
+    It also waits when the profiles cannot be read.
+
+    **Exit `0`:** the install goes ahead. **Any other exit:** nothing changes,
+    and your MDM tries again later.
+
+    **Settings**
+
+    - `REQUIRE_PROFILE="false"` drops the two profile checks. The signed-in
+      user is then asked to approve AgenShield, and a Mac without the
+      enrollment profile installs without enrolling.
+
+  </Tab>
+  <Tab title="Script" icon="code">
+
+```bash 02-pre-install.sh
+#!/bin/bash
+{ kit_script_whole=0; trap '[ "$kit_script_whole" = 1 ] || exit 1' EXIT; }
+# AgenShield MDM kit - Pre-Install. Holds the install back, before anything changes, on a Mac where it would not be silent
+# or is not supported. Exit 0 = install now; any other exit = nothing changed, your MDM tries again later. Read-only; runs
+# in a few seconds.
+
+# One block, read whole before any of it runs: a copy cut short anywhere runs nothing and exits 1.
+{
+kit_script_whole=1
+export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+exec </dev/null
+
+REQUIRE_PROFILE="true"
+MIN_MACOS_MAJOR=14
+MIN_FREE_MB=2048
+
+UNINSTALL_RUNNING_MARKER="/var/run/agenshield-mdm-uninstall.pid"
+# Written by the Workspace ONE kit before it became the MDM kit; read so a removal it started is still seen.
+EARLIER_UNINSTALL_RUNNING_MARKER="/var/run/agenshield-workspace-one-uninstall.pid"
+# AgenShield's own upgrade (JSON with its pid) and its package's install (a deadline).
+UPGRADE_LOCK="/var/run/com.frontegg.AgenShield.upgrade.lock"
+INSTALL_MARKER="/var/db/com.frontegg.AgenShield.lifecycle/installing"
+UPGRADE_LOCK_MAX_AGE_SECONDS=7200
+UPGRADE_CHILD_MAX_AGE_SECONDS=86400
+MANAGED_PREFERENCES="/Library/Managed Preferences/com.frontegg.AgenShield.plist"
+LOG_FILE="/Library/Logs/agenshield-mdm.log"
+STAGE="pre-install"
+
+log_line() {
+    local stamped_line
+    stamped_line="$(date -u +%Y-%m-%dT%H:%M:%SZ) [$STAGE] $*"
+    echo "$stamped_line"
+    { echo "$stamped_line" >>"$LOG_FILE"; } 2>/dev/null
+}
+
+refuse() {
+    log_line "REFUSED: $1"
+    log_line "Nothing was changed. Your MDM tries again at its next check-in."
+    exit 1
+}
+
+write_policy_reader() {
+    cat >"$1" <<'JXA'
+ObjC.import('Foundation');
+var TEAM_ID = '3R2X6557U2';
+var EXTENSION_TYPES = { 'com.frontegg.AgenShield.es-extension': 'EndpointSecurityExtension', 'com.frontegg.AgenShield.network-extension': 'NetworkExtension' };
+var EXTENSION_IDS = Object.keys(EXTENSION_TYPES);
+function addTeamValues(mapping, into) {
+  if (!mapping || typeof mapping !== 'object' || !Array.isArray(mapping[TEAM_ID])) return;
+  mapping[TEAM_ID].forEach(function (value) { if (typeof value === 'string') into[value] = true; });
+}
+function holdsAll(values) {
+  return EXTENSION_IDS.every(function (extensionId) { return values[extensionId] === true; });
+}
+function holdsAny(values) {
+  return EXTENSION_IDS.some(function (extensionId) { return values[extensionId] === true; });
+}
+function collectPolicies(node, found, depth) {
+  if (depth > 12 || node === null || typeof node !== 'object') return;
+  if (Array.isArray(node)) { node.forEach(function (child) { collectPolicies(child, found, depth + 1); }); return; }
+  if (node.PayloadType === 'com.apple.system-extension-policy') {
+    var content = (node.PayloadContent && typeof node.PayloadContent === 'object') ? node.PayloadContent : node;
+    if (Array.isArray(content.AllowedTeamIdentifiers) && content.AllowedTeamIdentifiers.indexOf(TEAM_ID) !== -1) found.teamAllowed = true;
+    addTeamValues(content.AllowedSystemExtensions, found.allowed);
+    addTeamValues(content.AllowedSystemExtensionTypes, found.types);
+    addTeamValues(content.RemovableSystemExtensions, found.removable);
+    addTeamValues(content.NonRemovableSystemExtensions, found.nonRemovable);
+  }
+  Object.keys(node).forEach(function (key) { collectPolicies(node[key], found, depth + 1); });
+}
+// Activation is approved per extension (team, bundle or type grant); removability alone approves nothing.
+function approved(found) {
+  return EXTENSION_IDS.every(function (extensionId) {
+    return found.teamAllowed || found.allowed[extensionId] === true || found.types[EXTENSION_TYPES[extensionId]] === true;
+  });
+}
+function run(argv) {
+  var data = $.NSData.dataWithContentsOfFile(argv[0]);
+  if (data.isNil()) return 'unknown';
+  var parsed = $.NSPropertyListSerialization.propertyListWithDataOptionsFormatError(data, 0, null, null);
+  if (parsed.isNil()) return 'unknown';
+  var found = { teamAllowed: false, allowed: {}, types: {}, removable: {}, nonRemovable: {} };
+  collectPolicies(ObjC.deepUnwrap(parsed), found, 0);
+  var removal = holdsAny(found.nonRemovable) ? 'non-removable' : holdsAll(found.removable) ? 'removable' : 'locked';
+  return (approved(found) ? 'approved ' : 'absent ') + removal;
+}
+JXA
+}
+
+# Prints "approved <removal>" when the profiles approve activating both of AgenShield's system extensions, "absent
+# <removal>" when they do not (removability approves nothing), or "unknown". <removal> is locked, removable or non-removable.
+profile_verdict() {
+    local work_dir verdict
+    work_dir="$(mktemp -d /private/var/tmp/agenshield-mdm.XXXXXX)" || {
+        echo "unknown"
+        return
+    }
+    if profiles show -type configuration -output "$work_dir/profiles.plist" >/dev/null 2>&1 &&
+        write_policy_reader "$work_dir/policy-reader.js"; then
+        verdict="$(osascript -l JavaScript "$work_dir/policy-reader.js" "$work_dir/profiles.plist" 2>/dev/null)"
+    fi
+    rm -rf "$work_dir"
+    echo "${verdict:-unknown}"
+}
+
+console_user_name() {
+    local console_owner
+    console_owner="$(stat -f %Su /dev/console 2>/dev/null)"
+    case "$console_owner" in
+        "" | root | loginwindow | _mbsetupuser) echo "" ;;
+        *) echo "$console_owner" ;;
+    esac
+}
+
+# Whether a key of AgenShield's managed preferences holds a non-empty string. Only the exit status is used: the value goes
+# straight from plutil to grep, so it never reaches a variable, the output or the log.
+managed_string_present() {
+    plutil -extract "$1" raw -expect string -o - "$MANAGED_PREFERENCES" 2>/dev/null | grep -q '[^[:space:]]'
+}
+
+# The all-in-one profile (agenshield.mobileconfig) writes AgenShield's managed preferences with the campaign's token and
+# your organization's AgenShield address; a profile that only approves the extensions writes neither. Prints present,
+# absent or unknown (the preferences exist but cannot be read).
+enrollment_profile_state() {
+    if [ ! -e "$MANAGED_PREFERENCES" ]; then
+        echo "absent"
+    elif ! plutil -lint -s "$MANAGED_PREFERENCES" >/dev/null 2>&1; then
+        echo "unknown"
+    elif managed_string_present CampaignToken && managed_string_present CloudUrl; then
+        echo "present"
+    else
+        echo "absent"
+    fi
+}
+
+uninstall_is_running() {
+    local marker_file uninstall_pid
+    for marker_file in "$UNINSTALL_RUNNING_MARKER" "$EARLIER_UNINSTALL_RUNNING_MARKER"; do
+        uninstall_pid="$(cat "$marker_file" 2>/dev/null)"
+        [ -n "$uninstall_pid" ] && kill -0 "$uninstall_pid" 2>/dev/null && return 0
+    done
+    return 1
+}
+
+# AgenShield's own upgrade or install is running: the root-owned upgrade lock names its live child, AgenShield's or the
+# installer (the child's start time as the lock recorded it holds it through sleep for a day; an older lock without one
+# counts for UPGRADE_LOCK_MAX_AGE_SECONDS), or the root-owned install marker is due within that bound while an installer
+# runs. Anything else (a stale, planted or linked file, a reused pid, a marker a failed install left) is ignored.
+agenshield_upgrade_running() {
+    local now lock_time lock_json lock_pid recorded_start live_start deadline
+    now="$(date +%s)"
+    if [ -f "$UPGRADE_LOCK" ] && [ ! -L "$UPGRADE_LOCK" ] && [ "$(stat -f %u "$UPGRADE_LOCK" 2>/dev/null)" = "0" ]; then
+        lock_time="$(stat -f %m "$UPGRADE_LOCK" 2>/dev/null)"
+        # The lock is one line of JSON; its fields are read without a JSON tool.
+        lock_json="$(head -c 4096 "$UPGRADE_LOCK" 2>/dev/null)"
+        lock_pid="$(sed -nE 's/.*"pid"[[:space:]]*:[[:space:]]*([0-9]{1,10})([^0-9].*)?$/\1/p' <<<"$lock_json" | head -n 1)"
+        recorded_start="$(sed -nE 's/.*"pidStartedAt"[[:space:]]*:[[:space:]]*([0-9]{10,16})([^0-9].*)?$/\1/p' <<<"$lock_json" | head -n 1)"
+        if [[ "$lock_time" =~ ^[0-9]{1,12}$ && "$lock_pid" =~ ^[1-9][0-9]{0,9}$ ]] && kill -0 "$lock_pid" 2>/dev/null; then
+            case "$(ps -o comm= -p "$lock_pid" 2>/dev/null)" in
+                *agenshield* | */installer | installer)
+                    if [ -z "$recorded_start" ]; then
+                        [ $((now - lock_time)) -lt "$UPGRADE_LOCK_MAX_AGE_SECONDS" ] && return 0
+                    else
+                        live_start="$(LC_ALL=C TZ=UTC0 ps -o lstart= -p "$lock_pid" 2>/dev/null | sed 's/[[:space:]]*$//')"
+                        live_start="$(LC_ALL=C TZ=UTC0 date -j -f '%a %b %e %T %Y' "$live_start" +%s 2>/dev/null)"
+                        [[ "$live_start" =~ ^[0-9]{1,12}$ ]] && [ $((live_start - recorded_start / 1000)) -le 2 ] &&
+                            [ $((recorded_start / 1000 - live_start)) -le 2 ] &&
+                            [ $((now - lock_time)) -lt "$UPGRADE_CHILD_MAX_AGE_SECONDS" ] && return 0
+                    fi
+                    ;;
+            esac
+        fi
+    fi
+    [ -f "$INSTALL_MARKER" ] && [ ! -L "$INSTALL_MARKER" ] && [ "$(stat -f %u "$INSTALL_MARKER" 2>/dev/null)" = "0" ] &&
+        { pgrep -qx installer || pgrep -qx Installer; } || return 1
+    deadline="$(head -c 32 "$INSTALL_MARKER" 2>/dev/null | tr -d '[:space:]')"
+    [[ "$deadline" =~ ^[0-9]{1,12}$ ]] && [ "$deadline" -gt "$now" ] &&
+        [ $((deadline - now)) -le "$UPGRADE_LOCK_MAX_AGE_SECONDS" ]
+}
+
+if [ "$(id -u)" -ne 0 ]; then
+    refuse "this script must run as root, the way MDMs run scripts"
+fi
+
+log_line "AgenShield pre-install starting"
+
+MACOS_VERSION="$(sw_vers -productVersion)"
+if [ "${MACOS_VERSION%%.*}" -lt "$MIN_MACOS_MAJOR" ]; then
+    refuse "macOS $MACOS_VERSION is older than macOS $MIN_MACOS_MAJOR"
+fi
+
+if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" != "1" ]; then
+    refuse "this is not an Apple silicon Mac"
+fi
+
+FREE_MB="$(df -m /Library | awk 'NR == 2 {print $4}')"
+if [ "${FREE_MB:-0}" -lt "$MIN_FREE_MB" ]; then
+    refuse "only ${FREE_MB:-0} MB free on the startup disk, $MIN_FREE_MB MB needed"
+fi
+
+if uninstall_is_running; then
+    refuse "an AgenShield uninstall is still running on this Mac"
+fi
+
+if agenshield_upgrade_running; then
+    refuse "AgenShield's own upgrade or install is running on this Mac"
+fi
+
+PROFILE_VERDICT="$(profile_verdict)"
+case "${PROFILE_VERDICT%% *}" in
+    approved) log_line "AgenShield profile: installed; it approves both AgenShield system extensions (removal: ${PROFILE_VERDICT#* })" ;;
+    absent)
+        if [ "$REQUIRE_PROFILE" = "true" ]; then
+            refuse "no configuration profile approves both of AgenShield's system extensions yet, so macOS would ask the user to approve AgenShield. Assign the AgenShield profile; the install runs once it arrives"
+        fi
+        log_line "AgenShield profile: does NOT approve both system extensions; the signed-in user will be asked to approve AgenShield"
+        ;;
+    *)
+        if [ "$REQUIRE_PROFILE" = "true" ]; then
+            refuse "the configuration profiles on this Mac could not be read, so it is not known whether macOS would ask the user to approve AgenShield"
+        fi
+        log_line "AgenShield profile: could not be read; continuing"
+        ;;
+esac
+
+case "$(enrollment_profile_state)" in
+    present) log_line "AgenShield all-in-one profile: installed; it names the campaign this Mac enrolls in" ;;
+    absent)
+        if [ "$REQUIRE_PROFILE" = "true" ]; then
+            refuse "this Mac has no AgenShield all-in-one profile, so AgenShield would install without enrolling: install the AgenShield all-in-one profile (agenshield.mobileconfig) from the campaign before this app"
+        fi
+        log_line "AgenShield all-in-one profile: not installed; AgenShield enrolls once it arrives"
+        ;;
+    *)
+        if [ "$REQUIRE_PROFILE" = "true" ]; then
+            refuse "AgenShield's managed preferences could not be read, so it is not known whether this Mac would enroll: push the AgenShield all-in-one profile (agenshield.mobileconfig) from the campaign again"
+        fi
+        log_line "AgenShield all-in-one profile: could not be read; continuing"
+        ;;
+esac
+
+if [ -z "$(console_user_name)" ]; then
+    log_line "Nobody is signed in: AgenShield installs and protects now; extension activation completes at the first sign-in"
+fi
+
+log_line "AgenShield can be installed: macOS $MACOS_VERSION, Apple silicon, ${FREE_MB} MB free"
+exit 0
+}
+```
+
+  </Tab>
+</Tabs>
+
+## Post-install
+
+Confirms that AgenShield runs and the Mac enrolled. It changes nothing.
+
+<Tabs sync={false}>
+  <Tab title="What it does" icon="list-checks">
+    - Checks that AgenShield's files are on the Mac.
+    - Waits up to 2 minutes for the background service to answer.
+    - Then waits up to 3 minutes for the Mac to enroll.
+    - Warns when the service is not loaded or never answers.
+    - Warns when your organization refused the enrollment.
+    - Does not warn while enrollment waits for the network or the profile. A
+      line about the all-in-one profile means the enrollment profile; see
+      [When the log names the all-in-one profile](#when-the-log-names-the-all-in-one-profile).
+
+    **Exit `0`:** installed. **Any other exit:** installed, with a warning. The
+    reason is in the log.
+
+    **Settings**
+
+    - `WARN_ONLY="true"` always exits `0` and keeps the warning in the log. Set
+      it when your MDM reinstalls, runs the install again or removes an app
+      whose post-install script fails: a refused enrollment must never start a
+      reinstall loop.
+
+  </Tab>
+  <Tab title="Script" icon="code">
+
+```bash 03-post-install.sh
+#!/bin/bash
+{ kit_script_whole=0; trap '[ "$kit_script_whole" = 1 ] || exit 1' EXIT; }
+# AgenShield MDM kit - Post-Install. Confirms the install landed, the background service answers and the Mac enrolled with
+# the address the profile names. Changes nothing. Exit 0 = installed; any other exit = installed, with a warning in the log
+# (WARN_ONLY="true" always exits 0 and keeps the warning). Runs for at most about 6 minutes.
+
+# One block, read whole before any of it runs: a copy cut short anywhere runs nothing and exits 1.
+{
+kit_script_whole=1
+export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+exec </dev/null
+
+WARN_ONLY="false"
+WAIT_SECONDS=120
+ENROLL_WAIT_SECONDS=180
+
+APP_PATH="/Applications/AgenShield.app"
+INFO_PLIST="$APP_PATH/Contents/Info.plist"
+CLI_PATH="/Library/AgenShield/bin/agenshield"
+SERVICE_LABEL="com.frontegg.AgenShield.daemon"
+SERVICE_PLIST="/Library/LaunchDaemons/$SERVICE_LABEL.plist"
+MANAGED_PREFERENCES="/Library/Managed Preferences/com.frontegg.AgenShield.plist"
+# The background service's public loopback routes, on the port the agenshield command uses when nothing overrides it.
+SERVICE_URL="http://127.0.0.1:5200"
+LOG_FILE="/Library/Logs/agenshield-mdm.log"
+STAGE="post-install"
+
+log_line() {
+    local stamped_line
+    stamped_line="$(date -u +%Y-%m-%dT%H:%M:%SZ) [$STAGE] $*"
+    echo "$stamped_line"
+    { echo "$stamped_line" >>"$LOG_FILE"; } 2>/dev/null
+}
+
+console_user_name() {
+    local console_owner
+    console_owner="$(stat -f %Su /dev/console 2>/dev/null)"
+    case "$console_owner" in
+        "" | root | loginwindow | _mbsetupuser) echo "" ;;
+        *) echo "$console_owner" ;;
+    esac
+}
+
+read_status_field() {
+    local field_value
+    if field_value="$(plutil -extract "$1" raw -o - - <<<"$STATUS_JSON" 2>/dev/null)"; then
+        echo "$field_value"
+    fi
+}
+
+# Whether a key of AgenShield's managed preferences holds a non-empty string. Only the exit status is used: the value goes
+# straight from plutil to grep, so the campaign token never reaches a variable, the output or the log.
+managed_string_present() {
+    plutil -extract "$1" raw -expect string -o - "$MANAGED_PREFERENCES" 2>/dev/null | grep -q '[^[:space:]]'
+}
+
+# One field of a public route of the background service; nothing else of its answer is kept.
+service_field() { # $1 = route, $2 = key path under data
+    curl -sS --max-time 5 "$SERVICE_URL$1" 2>/dev/null | plutil -extract "data.$2" raw -o - - 2>/dev/null
+}
+
+# scheme://host[:port] of a URL, lowercased, without credentials or a default port: what the service compares addresses
+# by.
+url_origin() {
+    local origin
+    origin="$(sed -nE 's#^([A-Za-z][A-Za-z0-9+.-]*://)([^/?#]*@)?([^/?#]*).*$#\1\3#p' <<<"$1" | tr '[:upper:]' '[:lower:]')"
+    case "$origin" in
+        https://*:443) origin="${origin%:443}" ;;
+        http://*:80) origin="${origin%:80}" ;;
+    esac
+    echo "$origin"
+}
+
+# Any HTTP answer from the address counts, whatever its status: only a failed connection means no network.
+address_reachable() {
+    curl -sS -o /dev/null --max-time 10 "$1/" >/dev/null 2>&1
+}
+
+# Sets ENROLLMENT_CLASS, ENROLLMENT_DETAIL and ENROLLMENT_EXIT from the status the service reports after the wait.
+classify_enrollment() {
+    local enrolled_origin blocker refusal_reason claim_status claim_reason
+    # A current service reports its last enrollment claim: a refused or invalid one fails even on a Mac that stays
+    # enrolled from an earlier campaign, whose move to this profile's campaign was turned down.
+    claim_status="$(read_status_field identity.lastClaim.status)"
+    case "$claim_status" in
+        refused | invalid)
+            claim_reason="$(read_status_field identity.lastClaim.reason)"
+            ENROLLMENT_CLASS="refused"
+            ENROLLMENT_DETAIL="${PROFILE_ORIGIN:-your organization} refused this profile's enrollment token (${claim_reason:-$claim_status})"
+            if [ "$(read_status_field identity.enrolled)" = "true" ]; then
+                ENROLLMENT_DETAIL="$ENROLLMENT_DETAIL; this Mac stays enrolled from an earlier enrollment, not in this profile's campaign"
+            fi
+            ENROLLMENT_DETAIL="$ENROLLMENT_DETAIL; check the campaign in the Frontegg Portal"
+            ENROLLMENT_EXIT=1
+            return
+            ;;
+    esac
+    if [ "$(read_status_field identity.enrolled)" = "true" ]; then
+        enrolled_origin="$(url_origin "$(service_field /api/status cloudUrl)")"
+        if [ -z "$PROFILE_ORIGIN" ] || [ -z "$enrolled_origin" ]; then
+            ENROLLMENT_CLASS="enrolled"
+            ENROLLMENT_DETAIL="the address was not compared: $([ -z "$PROFILE_ORIGIN" ] && echo "the profile names none" || echo "the service did not report its own")"
+            ENROLLMENT_EXIT=0
+        elif [ "$enrolled_origin" = "$PROFILE_ORIGIN" ]; then
+            ENROLLMENT_CLASS="enrolled"
+            ENROLLMENT_DETAIL="in $enrolled_origin, the address the profile names"
+            ENROLLMENT_EXIT=0
+        else
+            ENROLLMENT_CLASS="enrolled-elsewhere"
+            ENROLLMENT_DETAIL="in $enrolled_origin, not in $PROFILE_ORIGIN that the profile names: an earlier enrollment of this Mac is kept"
+            ENROLLMENT_EXIT=1
+        fi
+        return
+    fi
+    if [ "$(read_status_field identity.removed)" = "true" ]; then
+        ENROLLMENT_CLASS="revoked"
+        ENROLLMENT_DETAIL="this Mac was removed in the Frontegg Portal and the profile's campaign does not enroll it again; assign the profile of a new campaign"
+        ENROLLMENT_EXIT=1
+        return
+    fi
+    # A current service reports why it is not enrolled in identity.enrollmentBlocker (null when nothing blocks it) and
+    # says apart an address that refused the token from one that did not answer; an older one reports neither.
+    if plutil -type identity.enrollmentBlocker - <<<"$STATUS_JSON" >/dev/null 2>&1; then
+        blocker="$(read_status_field identity.enrollmentBlocker)"
+        case "$blocker" in
+            enrollment-refused)
+                refusal_reason="$(read_status_field identity.enrollmentRefusal.reason)"
+                ENROLLMENT_CLASS="refused"
+                ENROLLMENT_DETAIL="${PROFILE_ORIGIN:-your organization} refused the enrollment token (${refusal_reason:-refused}); check the campaign in the Frontegg Portal"
+                ENROLLMENT_EXIT=1
+                return
+                ;;
+            transient-failure)
+                ENROLLMENT_CLASS="pending-cloud"
+                ENROLLMENT_DETAIL="${PROFILE_ORIGIN:-your organization} has not answered the enrollment or answered with a temporary error; AgenShield keeps retrying"
+                ENROLLMENT_EXIT=0
+                return
+                ;;
+        esac
+    else
+        blocker="$(service_field /api/setup/status enrollment.blocker)"
+    fi
+    # Either source can report it: the service retries until its previous registration has been offline long enough.
+    if [ "$blocker" = "previous-registration-active" ]; then
+        ENROLLMENT_CLASS="pending-replacement"
+        ENROLLMENT_DETAIL="waiting to replace this Mac's previous registration (it must be offline for 15 minutes); AgenShield keeps retrying and enrolls on its own"
+        ENROLLMENT_EXIT=0
+        return
+    fi
+    if [ -z "$PROFILE_ORIGIN" ]; then
+        ENROLLMENT_CLASS="pending-profile"
+        ENROLLMENT_DETAIL="the AgenShield all-in-one profile is not installed yet; AgenShield enrolls once it arrives"
+        ENROLLMENT_EXIT=0
+        return
+    fi
+    case "$blocker" in
+        device-already-registered)
+            ENROLLMENT_CLASS="already-registered"
+            ENROLLMENT_DETAIL="$PROFILE_ORIGIN already holds a registration for this Mac that this install has no credentials for, and AgenShield could not replace it on its own; remove the device in the Frontegg Portal (Devices)"
+            ENROLLMENT_EXIT=1
+            return
+            ;;
+        no-enrollment-channel)
+            ENROLLMENT_CLASS="profile-not-used"
+            ENROLLMENT_DETAIL="the background service does not enroll from this Mac's AgenShield all-in-one profile"
+            ENROLLMENT_EXIT=1
+            return
+            ;;
+        managed-profile-unreadable)
+            ENROLLMENT_CLASS="profile-unreadable"
+            ENROLLMENT_DETAIL="the background service cannot read the AgenShield all-in-one profile; push it again"
+            ENROLLMENT_EXIT=1
+            return
+            ;;
+    esac
+    if ! address_reachable "$PROFILE_ORIGIN"; then
+        ENROLLMENT_CLASS="pending-network"
+        ENROLLMENT_DETAIL="$PROFILE_ORIGIN is not reachable from this Mac yet; AgenShield enrolls once it is"
+        ENROLLMENT_EXIT=0
+    elif [ "$blocker" = "transient-failure" ]; then
+        ENROLLMENT_CLASS="refused"
+        ENROLLMENT_DETAIL="$PROFILE_ORIGIN answers but did not enroll this Mac (an invalid or revoked campaign token, another organization's, or a temporary error on its side); check the campaign in the Frontegg Portal"
+        ENROLLMENT_EXIT=1
+    else
+        ENROLLMENT_CLASS="not-enrolled"
+        ENROLLMENT_DETAIL="not enrolled within ${ENROLL_WAIT_SECONDS}s although $PROFILE_ORIGIN is reachable"
+        ENROLLMENT_EXIT=1
+    fi
+}
+
+# Prints one AgenShield system extension's state: enabled, waiting-for-user, disabled or another live state while a row of
+# it is not on its way out; pending-removal when every row is; absent when there is none; unknown when the list cannot be
+# read or has no "N extension(s)" header.
+extension_state() {
+    local extension_list live_rows live_state
+    if ! extension_list="$(systemextensionsctl list 2>/dev/null)" ||
+        ! grep -qE '^[[:space:]]*[0-9]+ extension\(s\)' <<<"$extension_list"; then
+        echo "unknown"
+        return
+    fi
+    if ! grep -qF "$1 (" <<<"$extension_list"; then
+        echo "absent"
+        return
+    fi
+    live_rows="$(grep -F "$1 (" <<<"$extension_list" | grep -viE 'terminated|waiting to uninstall|uninstalled')"
+    if [ -z "$live_rows" ]; then
+        echo "pending-removal"
+    elif grep -q '\[activated enabled\]' <<<"$live_rows"; then
+        echo "enabled"
+    elif grep -q '\[activated waiting for user\]' <<<"$live_rows"; then
+        echo "waiting-for-user"
+    elif grep -q '\[activated disabled\]' <<<"$live_rows"; then
+        echo "disabled"
+    else
+        live_state="$(sed -nE '1s/.*\[([^]]*)\][[:space:]]*$/\1/p' <<<"$live_rows" | tr ' ' '-')"
+        echo "${live_state:-present}"
+    fi
+}
+
+# Every result goes through here: with WARN_ONLY="true" a warning is logged and reported to your MDM as a success.
+finish() {
+    if [ "$1" -ne 0 ] && [ "$WARN_ONLY" = "true" ]; then
+        log_line "WARN_ONLY is set: reporting success to your MDM; the warning above stands"
+        exit 0
+    fi
+    exit "$1"
+}
+
+log_line "AgenShield post-install starting"
+
+if [ ! -f "$INFO_PLIST" ] || [ ! -x "$CLI_PATH" ] || [ ! -f "$SERVICE_PLIST" ]; then
+    log_line "FAILED: AgenShield files are missing after the install"
+    finish 1
+fi
+
+WAITED_SECONDS=0
+while true; do
+    STATUS_JSON="$("$CLI_PATH" status --json 2>/dev/null </dev/null)"
+    VERDICT="$(read_status_field verdict)"
+    case "$VERDICT" in
+        "" | starting | not-running) ;;
+        *) break ;;
+    esac
+    if [ "$WAITED_SECONDS" -ge "$WAIT_SECONDS" ]; then
+        break
+    fi
+    sleep 5
+    WAITED_SECONDS=$((WAITED_SECONDS + 5))
+done
+
+INSTALLED_VERSION="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$INFO_PLIST" 2>/dev/null)"
+log_line "AgenShield $INSTALLED_VERSION installed, status: ${VERDICT:-no answer}"
+
+STATUS_DETAIL="$(read_status_field enforcement.verdictLine)"
+[ -z "$STATUS_DETAIL" ] || log_line "$STATUS_DETAIL"
+FIRST_REASON="$(read_status_field reasons.0)"
+[ -z "$FIRST_REASON" ] || log_line "Needs attention: $FIRST_REASON"
+FIRST_NOTE="$(read_status_field notes.0)"
+[ -z "$FIRST_NOTE" ] || log_line "Note: $FIRST_NOTE"
+
+log_line "System extensions: endpoint security $(extension_state com.frontegg.AgenShield.es-extension), network $(extension_state com.frontegg.AgenShield.network-extension)"
+
+if [ -z "$(console_user_name)" ]; then
+    log_line "Nobody is signed in: extension activation completes at the first sign-in"
+fi
+
+if ! launchctl print "system/$SERVICE_LABEL" >/dev/null 2>&1; then
+    log_line "FAILED: AgenShield's background service is not loaded. Another script on this Mac may have unloaded it; do not edit or reload AgenShield's launch configuration from your MDM's scripts"
+    finish 1
+fi
+
+case "$VERDICT" in
+    "" | starting | not-running)
+        log_line "FAILED: AgenShield's background service is loaded but did not answer within ${WAIT_SECONDS}s"
+        finish 1
+        ;;
+esac
+
+PROFILE_ORIGIN=""
+if managed_string_present CampaignToken; then
+    PROFILE_ORIGIN="$(url_origin "$(plutil -extract CloudUrl raw -expect string -o - "$MANAGED_PREFERENCES" 2>/dev/null)")"
+fi
+
+WAITED_SECONDS=0
+until [ "$(read_status_field identity.enrolled)" = "true" ] || [ "$WAITED_SECONDS" -ge "$ENROLL_WAIT_SECONDS" ]; do
+    sleep 10
+    WAITED_SECONDS=$((WAITED_SECONDS + 10))
+    STATUS_JSON="$("$CLI_PATH" status --json 2>/dev/null </dev/null)"
+done
+
+classify_enrollment
+if [ "$ENROLLMENT_EXIT" -eq 0 ]; then
+    log_line "Enrollment: $ENROLLMENT_CLASS - $ENROLLMENT_DETAIL"
+else
+    log_line "FAILED: enrollment $ENROLLMENT_CLASS - $ENROLLMENT_DETAIL"
+fi
+finish "$ENROLLMENT_EXIT"
+}
+```
+
+  </Tab>
+</Tabs>
+
+## Pre-uninstall
+
+Lets a removal go ahead only when it can run without asking anyone.
+
+<Tabs sync={false}>
+  <Tab title="What it does" icon="list-checks">
+    - AgenShield later than `2026.11.2`: lets the removal go ahead.
+    - `2026.11.2` or earlier: waits until the AgenShield profile is removed.
+      macOS then removes the extensions silently.
+    - Waits while another removal is running, or while AgenShield updates
+      itself.
+    - When Workspace ONE runs it, refuses while another AgenShield app is
+      still assigned to the Mac, or while the Mac's app assignments cannot be
+      read (for about a day of checks at most).
+    - Also waits when AgenShield's command or the extension list does not
+      answer.
+
+    **Exit `0`:** the removal goes ahead. **Any other exit:** nothing changes,
+    and your MDM tries again later.
+
+    If your MDM has no pre-uninstall field, skip this script. The uninstall
+    script makes the same checks.
+
+  </Tab>
+  <Tab title="Script" icon="code">
+
+```bash 04-pre-uninstall.sh
+#!/bin/bash
+{ kit_script_whole=0; trap '[ "$kit_script_whole" = 1 ] || exit 1' EXIT; }
+# AgenShield MDM kit - Pre-Uninstall. Lets a current AgenShield uninstall itself unattended; with an older one, holds the
+# removal back, before anything changes, while its system extensions are loaded: remove the AgenShield profile first.
+# Also holds it during an upgrade, or while another assignment still installs AgenShield.
+# Exit 0 = remove now; any other exit = nothing changed, your MDM tries again later. Runs for at most about 1 minute.
+
+# One block, read whole before any of it runs: a copy cut short anywhere runs nothing and exits 1.
+{
+kit_script_whole=1
+export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+exec </dev/null
+
+HELP_TIME_LIMIT_SECONDS=60
+
+APP_PATH="/Applications/AgenShield.app"
+INFO_PLIST="$APP_PATH/Contents/Info.plist"
+CLI_PATH="/Library/AgenShield/bin/agenshield"
+UNINSTALL_RUNNING_MARKER="/var/run/agenshield-mdm-uninstall.pid"
+# Written by the Workspace ONE kit before it became the MDM kit; read so a removal it started is still seen.
+EARLIER_UNINSTALL_RUNNING_MARKER="/var/run/agenshield-workspace-one-uninstall.pid"
+# AgenShield's own upgrade (JSON with its pid) and its package's install (a deadline).
+UPGRADE_LOCK="/var/run/com.frontegg.AgenShield.upgrade.lock"
+INSTALL_MARKER="/var/db/com.frontegg.AgenShield.lifecycle/installing"
+UPGRADE_LOCK_MAX_AGE_SECONDS=7200
+UPGRADE_CHILD_MAX_AGE_SECONDS=86400
+LOG_FILE="/Library/Logs/agenshield-mdm.log"
+STAGE="pre-uninstall"
+
+log_line() {
+    local stamped_line
+    stamped_line="$(date -u +%Y-%m-%dT%H:%M:%SZ) [$STAGE] $*"
+    echo "$stamped_line"
+    { echo "$stamped_line" >>"$LOG_FILE"; } 2>/dev/null
+}
+
+refuse() {
+    log_line "REFUSED: $1"
+    log_line "Nothing was changed and nobody was asked anything. Your MDM tries again at its next check-in."
+    exit 1
+}
+
+# Each AgenShield system extension still present (not on its way out), one per line, or "unknown" (list unreadable or
+# with no "N extension(s)" header).
+present_extensions() {
+    local extension_list bundle_id
+    if ! extension_list="$(systemextensionsctl list 2>/dev/null)" ||
+        ! grep -qE '^[[:space:]]*[0-9]+ extension\(s\)' <<<"$extension_list"; then
+        echo "unknown"
+        return
+    fi
+    for bundle_id in com.frontegg.AgenShield.es-extension com.frontegg.AgenShield.network-extension; do
+        if grep -F "$bundle_id (" <<<"$extension_list" | grep -qviE 'terminated|waiting to uninstall|uninstalled'; then
+            echo "$bundle_id"
+        fi
+    done
+}
+
+uninstall_is_running() {
+    local marker_file uninstall_pid
+    for marker_file in "$UNINSTALL_RUNNING_MARKER" "$EARLIER_UNINSTALL_RUNNING_MARKER"; do
+        uninstall_pid="$(cat "$marker_file" 2>/dev/null)"
+        [ -n "$uninstall_pid" ] && kill -0 "$uninstall_pid" 2>/dev/null && return 0
+    done
+    return 1
+}
+
+# AgenShield's own upgrade or install is running: the root-owned upgrade lock names its live child, AgenShield's or the
+# installer (the child's start time as the lock recorded it holds it through sleep for a day; an older lock without one
+# counts for UPGRADE_LOCK_MAX_AGE_SECONDS), or the root-owned install marker is due within that bound while an installer
+# runs. Anything else (a stale, planted or linked file, a reused pid, a marker a failed install left) is ignored.
+agenshield_upgrade_running() {
+    local now lock_time lock_json lock_pid recorded_start live_start deadline
+    now="$(date +%s)"
+    if [ -f "$UPGRADE_LOCK" ] && [ ! -L "$UPGRADE_LOCK" ] && [ "$(stat -f %u "$UPGRADE_LOCK" 2>/dev/null)" = "0" ]; then
+        lock_time="$(stat -f %m "$UPGRADE_LOCK" 2>/dev/null)"
+        # The lock is one line of JSON; its fields are read without a JSON tool.
+        lock_json="$(head -c 4096 "$UPGRADE_LOCK" 2>/dev/null)"
+        lock_pid="$(sed -nE 's/.*"pid"[[:space:]]*:[[:space:]]*([0-9]{1,10})([^0-9].*)?$/\1/p' <<<"$lock_json" | head -n 1)"
+        recorded_start="$(sed -nE 's/.*"pidStartedAt"[[:space:]]*:[[:space:]]*([0-9]{10,16})([^0-9].*)?$/\1/p' <<<"$lock_json" | head -n 1)"
+        if [[ "$lock_time" =~ ^[0-9]{1,12}$ && "$lock_pid" =~ ^[1-9][0-9]{0,9}$ ]] && kill -0 "$lock_pid" 2>/dev/null; then
+            case "$(ps -o comm= -p "$lock_pid" 2>/dev/null)" in
+                *agenshield* | */installer | installer)
+                    if [ -z "$recorded_start" ]; then
+                        [ $((now - lock_time)) -lt "$UPGRADE_LOCK_MAX_AGE_SECONDS" ] && return 0
+                    else
+                        live_start="$(LC_ALL=C TZ=UTC0 ps -o lstart= -p "$lock_pid" 2>/dev/null | sed 's/[[:space:]]*$//')"
+                        live_start="$(LC_ALL=C TZ=UTC0 date -j -f '%a %b %e %T %Y' "$live_start" +%s 2>/dev/null)"
+                        [[ "$live_start" =~ ^[0-9]{1,12}$ ]] && [ $((live_start - recorded_start / 1000)) -le 2 ] &&
+                            [ $((recorded_start / 1000 - live_start)) -le 2 ] &&
+                            [ $((now - lock_time)) -lt "$UPGRADE_CHILD_MAX_AGE_SECONDS" ] && return 0
+                    fi
+                    ;;
+            esac
+        fi
+    fi
+    [ -f "$INSTALL_MARKER" ] && [ ! -L "$INSTALL_MARKER" ] && [ "$(stat -f %u "$INSTALL_MARKER" 2>/dev/null)" = "0" ] &&
+        { pgrep -qx installer || pgrep -qx Installer; } || return 1
+    deadline="$(head -c 32 "$INSTALL_MARKER" 2>/dev/null | tr -d '[:space:]')"
+    [[ "$deadline" =~ ^[0-9]{1,12}$ ]] && [ "$deadline" -gt "$now" ] &&
+        [ $((deadline - now)) -le "$UPGRADE_LOCK_MAX_AGE_SECONDS" ]
+}
+
+# >>> Workspace ONE assignment guard: generated, the same in the Pre-Uninstall and Uninstall Check scripts >>>
+# Workspace ONE's Hub runs its Munki, and through it each app's scripts; the reader below finds what that Munki is told
+# to install from its preference domain and folders. Nothing here runs unless the Hub runs this script.
+WS1_PREFS_DOMAIN="AirWatchManagedInstalls"
+WS1_PREFS_FILE="/Library/Preferences/AirWatchManagedInstalls.plist"
+WS1_HUB_FOLDER="/Library/Application Support/AirWatch"
+WS1_MUNKI_DIR="/Library/Application Support/AirWatch/Data/Munki"
+# The Hub's Python (a link into its Munki folder, where its framework runs as Python.app) and the Munki it runs.
+WS1_HUB_PYTHON="/usr/local/hub/python3"
+WS1_MUNKI_PROGRAM="/Library/Application Support/AirWatch/Data/Munki/bin/.managedsoftwareupdate.py"
+MUNKI_STOCK_INSTALL_DIR="/Library/Managed Installs"
+# AllowRemovalWhileAssigned (a boolean) in the AgenShield profile lets a removal go on while assigned. Nothing else of
+# the profile is read.
+AGENSHIELD_MANAGED_PREFERENCES="/Library/Managed Preferences/com.frontegg.AgenShield.plist"
+WS1_READER_TIME_LIMIT_SECONDS=30
+# A hold that is no assignment (assignments that cannot be read, or AgenShield only in the Hub's retry and workflow
+# lists) ends after about a day of checks: each check adds the time since the one before, at most WS1_HOLD_STEP_SECONDS
+# (so a night asleep counts as one step, never as a day), until WS1_HOLD_LIMIT_SECONDS. A check over
+# WS1_HOLD_RESET_SECONDS after the last starts the count again.
+WS1_HOLD_LIMIT_SECONDS=86400
+WS1_HOLD_STEP_SECONDS=10800
+WS1_HOLD_RESET_SECONDS=1209600
+WS1_UNKNOWN_SINCE_FILE="/var/db/agenshield-mdm-ws1-unknown.since"
+WS1_QUEUED_SINCE_FILE="/var/db/agenshield-mdm-ws1-queued.since"
+
+# Whether process $1 is the Hub's: root's, and its program (never its command line, which can name any path) is in the
+# Hub's folder (its daemon hubd, its Munki), or is the Hub's Python running Munki.
+ws1_hub_process() {
+    local program
+    [ "$(ps -o uid= -p "$1" 2>/dev/null | tr -d '[:space:]')" = "0" ] || return 1
+    program="$(ps -o comm= -p "$1" 2>/dev/null)"
+    case "$program" in
+        "$WS1_HUB_PYTHON" | "$WS1_HUB_FOLDER"/*/Python.app/Contents/MacOS/Python)
+            [[ "$(ps -o command= -p "$1" 2>/dev/null)" == *"$WS1_MUNKI_PROGRAM"* ]] ;;
+        "$WS1_HUB_FOLDER"/* | hubd) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# Whether Workspace ONE's Hub runs this script: an ancestor process is the Hub's. Any other MDM, or a person, never is.
+ws1_hub_runs_this() {
+    local process_id="$PPID" depth=0
+    while [ "$depth" -lt 16 ] && [[ "$process_id" =~ ^[0-9]+$ ]] && [ "$process_id" -gt 1 ]; do
+        ws1_hub_process "$process_id" && return 0
+        process_id="$(ps -o ppid= -p "$process_id" 2>/dev/null | tr -d '[:space:]')"
+        depth=$((depth + 1))
+    done
+    return 1
+}
+
+write_assignment_reader() {
+    cat >"$1" <<'JXA'
+ObjC.import('Foundation');
+
+// What Workspace ONE's Hub tells its Munki to install, read as Munki reads it. Prints the verdict, then what was read:
+//   wanted <names>  another assignment still installs AgenShield (the names Munki gives those items)
+//   queued <names>  only the Hub's retry or workflow lists name such an item (they empty once an install goes through)
+//   not-wanted      none does
+//   unknown <why>   the Hub's manifest is there but could not be read
+//   absent <why>    none of the Hub's Munki data is there
+// Arguments: the preference domain, its file, the Hub's Munki folder, Munki's stock Managed Installs folder.
+
+var APP_PATH = /^\/Applications\/AgenShield\.app\/?$/;
+var BUNDLE_ID = 'com.frontegg.AgenShield';
+var RECEIPT = /^com\.frontegg\.agenshield/;
+// The kit's own check scripts, in a record whose name is the admin's choice.
+var KIT_MARK = /AgenShield (MDM kit|for Workspace ONE) - (Uninstall|Install) Check/;
+// The names the Hub hard-codes.
+var HUB_REPO = 'Munki_Repo';
+var HUB_MANIFEST = 'device_manifest.plist';
+var HUB_INSTALL_DIR = 'Managed Installs';
+var MAX_INCLUDE_DEPTH = 10;
+var files = $.NSFileManager.defaultManager;
+
+function exists(path) {
+  return Boolean(path) && files.fileExistsAtPath(path);
+}
+
+// A property list's value, or null when it is missing or cannot be read.
+function load(path) {
+  if (!exists(path)) return null;
+  var data = $.NSData.dataWithContentsOfFile(path);
+  if (data.isNil()) return null;
+  var value = $.NSPropertyListSerialization.propertyListWithDataOptionsFormatError(data, 0, null, null);
+  return value.isNil() ? null : ObjC.deepUnwrap(value);
+}
+
+// Whether a folder holds anything.
+function hasEntries(dir) {
+  var entries = ObjC.deepUnwrap(files.contentsOfDirectoryAtPathError(dir, null));
+  return Array.isArray(entries) && entries.length > 0;
+}
+
+function sameContent(left, right) {
+  var leftData = $.NSData.dataWithContentsOfFile(left);
+  var rightData = $.NSData.dataWithContentsOfFile(right);
+  return !leftData.isNil() && !rightData.isNil() && leftData.isEqualToData(rightData);
+}
+
+function isDict(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function list(value) {
+  return Array.isArray(value) ? value : [];
+}
+
+function text(value) {
+  return typeof value === 'string' && value.length > 0 ? value : null;
+}
+
+// A file:// URL as a path, percent-decoded as Munki decodes it.
+function fileUrlPath(url) {
+  if (!text(url) || url.indexOf('file://') !== 0) return null;
+  var parsed = $.NSURL.URLWithString(url);
+  return parsed.isNil() ? null : ObjC.unwrap(parsed.path);
+}
+
+// dir/name, never outside dir.
+function inside(dir, name) {
+  if (!dir || !text(name) || name[0] === '/' || name.split('/').indexOf('..') >= 0) return null;
+  var path = dir + '/' + name;
+  return exists(path) ? path : null;
+}
+
+// Munki's bare name for a manifest entry: its basename, a version split off at '--', else at '-', only before a
+// digit (split_name_and_version), in Unicode NFC. Names are compared exactly, case-sensitively.
+function bareName(entry) {
+  var name = String(entry).split('/').pop();
+  var delimiters = ['--', '-'];
+  for (var index = 0; index < delimiters.length; index++) {
+    var at = name.lastIndexOf(delimiters[index]);
+    if (at > 0 && /^[0-9]/.test(name.slice(at + delimiters[index].length))) {
+      name = name.slice(0, at);
+      break;
+    }
+  }
+  return name.normalize('NFC');
+}
+
+// AgenShield's items by what they install, never by their name: each record's name is the admin's choice.
+function installsAgenShield(item) {
+  if (!isDict(item)) return false;
+  var byReceipt = list(item.receipts).some(function (receipt) {
+    return isDict(receipt) && RECEIPT.test(String(receipt.packageid));
+  });
+  var byApp = list(item.installs).some(function (entry) {
+    return isDict(entry) && (APP_PATH.test(String(entry.path)) || entry.CFBundleIdentifier === BUNDLE_ID);
+  });
+  var byKitScript = KIT_MARK.test(String(item.uninstallcheck_script)) || KIT_MARK.test(String(item.installcheck_script));
+  return byReceipt || byApp || byKitScript;
+}
+
+function run(argv) {
+  var domain = argv[0];
+  var prefsFile = argv[1];
+  var munkiDir = argv[2];
+  var stockInstallDir = argv[3];
+  var read = [];
+  var notes = [];
+
+  // Preferences as Munki reads them: the domain (a profile, root's, then /Library/Preferences), then its file.
+  var defaults = $.NSUserDefaults.alloc.initWithSuiteName(domain);
+  var filePrefs = load(prefsFile) || {};
+  function pref(key) {
+    var value = defaults.isNil() ? $() : defaults.objectForKey(key);
+    return value.isNil() ? filePrefs[key] : ObjC.deepUnwrap(value);
+  }
+
+  // An unset ManagedInstallDir: Munki's stock default first (the Hub's Munki keeps stock defaults), then the Hub's.
+  var installDirs = text(pref('ManagedInstallDir'))
+    ? [pref('ManagedInstallDir')]
+    : [stockInstallDir, munkiDir + '/' + HUB_INSTALL_DIR];
+  var repo = fileUrlPath(pref('SoftwareRepoURL')) || munkiDir + '/' + HUB_REPO;
+  var repoManifests = fileUrlPath(pref('ManifestURL')) || repo + '/manifests';
+  var repoCatalogs = fileUrlPath(pref('CatalogURL')) || repo + '/catalogs';
+  var clientIdentifier = text(pref('ClientIdentifier')) || HUB_MANIFEST;
+  var hubData = munkiDir + '/' + HUB_REPO + '/MunkiData';
+
+  function inInstallDirs(subdir, name) {
+    for (var index = 0; index < installDirs.length; index++) {
+      var path = inside(installDirs[index] + '/' + subdir, name);
+      if (path) return path;
+    }
+    return null;
+  }
+
+  function manifestPath(name) {
+    return inInstallDirs('manifests', name) || inside(repoManifests, name);
+  }
+
+  // The copy Munki fetched for this run, then the repository's, then the path the Hub hard-codes.
+  var main = manifestPath(clientIdentifier);
+  if (!main) {
+    repo = munkiDir + '/' + HUB_REPO;
+    repoCatalogs = repo + '/catalogs';
+    main = inside(repo + '/manifests', HUB_MANIFEST);
+  }
+  if (!main) {
+    // No manifest: absent only when none of the Hub's Munki data is there either. With some of it left, the manifest
+    // is being rewritten or was lost, and that is unknown, never a go-ahead.
+    var leftovers = [repoManifests, repo + '/catalogs', hubData]
+      .concat(
+        installDirs
+          .filter(function (dir) {
+            return dir !== stockInstallDir;
+          })
+          .map(function (dir) {
+            return dir + '/manifests';
+          }),
+      )
+      .filter(hasEntries);
+    if (leftovers.length > 0) return 'unknown no Munki manifest beside other Munki data\n' + leftovers.join(', ');
+    return 'absent no Munki manifest\n' + installDirs[0] + '/manifests/' + clientIdentifier;
+  }
+  var repoCopy = inside(repoManifests, clientIdentifier);
+  if (repoCopy && repoCopy !== main && !sameContent(repoCopy, main)) notes.push('the repository copy differs');
+
+  var installs = [];
+  var uninstalls = [];
+  var optional = [];
+  var catalogNames = [];
+  var problems = [];
+  var visited = {};
+  var conditionals = 0;
+
+  // A manifest is walked once per context, as the catalogs it inherits and whether it sits under a condition decide
+  // what its entries mean: one included again with another context is walked again. Cycles end, the contexts being few.
+  function visitKey(path, inheritedCatalogs, conditional) {
+    return JSON.stringify([path, inheritedCatalogs, conditional]);
+  }
+
+  // A manifest's managed installs, each with the catalogs Munki resolves it in, with its included manifests and
+  // conditional items; an included manifest or conditional item without catalogs of its own (none, or an empty list)
+  // inherits its parent's, as Munki does. A removal under a condition is not known to apply, as conditions are not
+  // evaluated, so it is left out of the removals.
+  function walk(path, manifest, inheritedCatalogs, depth, conditional) {
+    if (path) {
+      visited[visitKey(path, inheritedCatalogs, conditional)] = true;
+      if (read.indexOf(path) < 0) read.push(path);
+    }
+    if (!isDict(manifest)) {
+      problems.push('unreadable ' + (path || 'conditional item'));
+      return;
+    }
+    var catalogs = list(manifest.catalogs).length > 0 ? manifest.catalogs : inheritedCatalogs;
+    catalogs.forEach(function (name) {
+      if (catalogNames.indexOf(name) < 0) catalogNames.push(name);
+    });
+    list(manifest.managed_installs).forEach(function (entry) {
+      installs.push({ name: bareName(entry), catalogs: catalogs });
+    });
+    if (!conditional) {
+      list(manifest.managed_uninstalls).forEach(function (entry) {
+        uninstalls.push(bareName(entry));
+      });
+    }
+    list(manifest.optional_installs).forEach(function (entry) {
+      optional.push(bareName(entry));
+    });
+    // Conditions are not evaluated: a conditional install counts.
+    list(manifest.conditional_items).forEach(function (item) {
+      conditionals++;
+      walk(null, item, catalogs, depth + 1, true);
+    });
+    list(manifest.included_manifests).forEach(function (name) {
+      var included = depth < MAX_INCLUDE_DEPTH ? manifestPath(String(name)) : null;
+      if (!included) problems.push('missing included manifest ' + name);
+      else if (!visited[visitKey(included, catalogs, conditional)]) {
+        walk(included, load(included), catalogs, depth + 1, conditional);
+      }
+    });
+  }
+
+  var top = load(main);
+  walk(main, top, [], 0, false);
+  var hubManifest = isDict(top) ? top : {};
+  // The local-only and self-service manifests use the main manifest's catalogs, as Munki does.
+  var mainCatalogs = list(hubManifest.catalogs);
+
+  // The Hub's own sections. An install it keeps downloading or retrying, and its workflow apps, are queued: wanted for a
+  // while, as the Hub empties those lists once an install goes through. An assigned app is wanted when the Hub pushes it:
+  // its sync catalog item's PushMode (the Hub's kPushModeForSyncEnt) is Auto, not OnDemand; appPushMode, the key the Hub
+  // reports an app's push mode under, is accepted too. unmanaged_installs is left out: with Desired State Management
+  // off nothing installs it again.
+  var queued = [];
+  list(hubManifest.partial_downloads)
+    .concat(list(hubManifest.failed_installs), list(hubManifest.workflow_apps_list))
+    .forEach(function (entry) {
+      queued.push(bareName(entry));
+    });
+  var pushed = {};
+  list(load(hubData + '/sync_entitlements_catalog.plist')).forEach(function (item) {
+    if (isDict(item) && text(item.name) && (item.PushMode === 'Auto' || item.appPushMode === 'Auto')) {
+      pushed[item.name.normalize('NFC')] = true;
+    }
+  });
+  var hubAssigned = [];
+  list(hubManifest.assigned_apps_list).forEach(function (entry) {
+    if (pushed[bareName(entry)] === true) hubAssigned.push(bareName(entry));
+  });
+
+  // The local-only manifest; Munki reads one it cannot parse as nothing.
+  var localOnly = inInstallDirs('manifests', pref('LocalOnlyManifest'));
+  if (localOnly) {
+    var localManifest = load(localOnly);
+    if (isDict(localManifest)) walk(localOnly, localManifest, mainCatalogs, 0, false);
+    else notes.push('skipped unreadable ' + localOnly);
+  }
+
+  // A person's self-service choices count only for items the manifests offer; Munki reads anything but a dictionary
+  // as no choices.
+  installDirs.forEach(function (dir) {
+    var path = inside(dir + '/manifests', 'SelfServeManifest');
+    if (!path) return;
+    read.push(path);
+    var choices = load(path);
+    list(isDict(choices) ? choices.managed_installs : null).forEach(function (entry) {
+      if (optional.indexOf(bareName(entry)) >= 0) installs.push({ name: bareName(entry), catalogs: mainCatalogs });
+    });
+  });
+
+  // AgenShield's item names in each catalog: the manifests', then the Hub's own two. Munki skips a catalog it cannot
+  // read (null here).
+  var catalogItems = Object.create(null);
+  function collect(path) {
+    var catalog = load(path);
+    if (!Array.isArray(catalog)) return null;
+    read.push(path);
+    var names = Object.create(null);
+    catalog.forEach(function (item) {
+      if (installsAgenShield(item) && text(item.name)) names[item.name.normalize('NFC')] = true;
+    });
+    return names;
+  }
+  catalogNames.forEach(function (name) {
+    catalogItems[String(name)] = collect(inInstallDirs('catalogs', String(name)) || inside(repoCatalogs, String(name)));
+    if (!catalogItems[String(name)]) notes.push('skipped catalog ' + name);
+  });
+  var hubCatalogs = [collect(hubData + '/wf_apps_catalog.plist'), collect(hubData + '/sync_entitlements_catalog.plist')];
+
+  // Whether a name is AgenShield's in the catalogs its entry resolves in, the Hub's two included; with none named or
+  // one of them unread, whether the name says AgenShield.
+  function isAgenShield(name, catalogs) {
+    var found = catalogs
+      .map(function (catalog) {
+        return catalogItems[String(catalog)];
+      })
+      .concat(hubCatalogs)
+      .some(function (items) {
+        return Boolean(items) && items[name] === true;
+      });
+    var unread =
+      catalogs.length === 0 ||
+      catalogs.some(function (catalog) {
+        return !catalogItems[String(catalog)];
+      });
+    return found || (unread && /agenshield/i.test(name));
+  }
+
+  // Wanted: installed by an assignment, AgenShield's by its content (or, with a catalog unread, by its name). Munki's
+  // own installs count even when also ordered removed: Munki keeps an item in managed_installs and skips only that
+  // name's removal, so another record's removal would still take the install it keeps. The Hub's own lists do not:
+  // the Hub drops an assigned app that is also ordered removed, and a removal order outranks a retry. They resolve in
+  // every catalog read, as before.
+  var removing = {};
+  uninstalls.forEach(function (name) {
+    removing[name] = true;
+  });
+  function inEveryCatalog(name) {
+    return { name: name, catalogs: catalogNames };
+  }
+  function agenshieldNames(entries, kept, minusRemovals) {
+    entries.forEach(function (entry) {
+      if (kept.indexOf(entry.name) >= 0 || (minusRemovals && removing[entry.name] === true)) return;
+      if (isAgenShield(entry.name, entry.catalogs)) kept.push(entry.name);
+    });
+    return kept;
+  }
+  var kept = agenshieldNames(hubAssigned.map(inEveryCatalog), agenshieldNames(installs, [], false), true);
+  var keptQueued = agenshieldNames(queued.map(inEveryCatalog), kept.slice(), true).slice(kept.length);
+  if (conditionals > 0) notes.push(conditionals + ' conditional item(s) counted without their conditions');
+
+  // An assignment first; then unreadable manifests, as an assignment may hide in them; then the Hub's lists alone.
+  var verdict =
+    kept.length > 0
+      ? 'wanted ' + kept.concat(keptQueued).join(', ')
+      : problems.length > 0
+        ? 'unknown ' + problems[0]
+        : keptQueued.length > 0
+          ? 'queued ' + keptQueued.join(', ')
+          : 'not-wanted';
+  return (verdict + '\n' + read.concat(notes).join(', ')).replace(/[^\x20-\x7E\n]/g, '?');
+}
+JXA
+}
+
+# Counts one more check of the hold kept in file $1 (the seconds held so far, then the last check's time, one per line)
+# and sets WS1_HOLD_AGE to the seconds held. A missing, linked or unreadable record, one from the future, one over the
+# limit, or a last check over WS1_HOLD_RESET_SECONDS ago starts the count at 0.
+continue_hold() {
+    local now held last step
+    now="$(date +%s)"
+    held="$(sed -n 1p "$1" 2>/dev/null)"
+    last="$(sed -n 2p "$1" 2>/dev/null)"
+    if [ -L "$1" ] || ! [[ "$held" =~ ^[0-9]{1,6}$ && "$last" =~ ^[0-9]{1,12}$ ]] || [ "$held" -gt "$WS1_HOLD_LIMIT_SECONDS" ] ||
+        [ "$last" -gt "$now" ] || [ $((now - last)) -gt "$WS1_HOLD_RESET_SECONDS" ]; then
+        held=0
+    else
+        step=$((now - last))
+        [ "$step" -le "$WS1_HOLD_STEP_SECONDS" ] || step="$WS1_HOLD_STEP_SECONDS"
+        held=$((held + step))
+        [ "$held" -le "$WS1_HOLD_LIMIT_SECONDS" ] || held="$WS1_HOLD_LIMIT_SECONDS"
+    fi
+    rm -f "$1" 2>/dev/null
+    { printf '%s\n%s\n' "$held" "$now" >"$1"; } 2>/dev/null
+    WS1_HOLD_AGE="$held"
+}
+
+# Sets WS1_VERDICT and WS1_SOURCE (what was read). Verdicts: wanted <names> (refuse), unknown <why> (refuse),
+# allowed <why> or absent <why> (go on, logged), not-wanted (go on). Under anything but Workspace ONE's Hub: not-wanted,
+# nothing read.
+read_assignments() {
+    local work_dir="" reader_id waited_tenths=0 output="" names
+    WS1_VERDICT="not-wanted"
+    WS1_SOURCE=""
+    ws1_hub_runs_this || return 0
+    if [ "$(plutil -extract AllowRemovalWhileAssigned raw -expect bool -o - "$AGENSHIELD_MANAGED_PREFERENCES" 2>/dev/null)" = "true" ]; then
+        WS1_VERDICT="allowed AllowRemovalWhileAssigned is true in the AgenShield profile"
+        WS1_SOURCE="$AGENSHIELD_MANAGED_PREFERENCES"
+        rm -f "$WS1_UNKNOWN_SINCE_FILE" "$WS1_QUEUED_SINCE_FILE" 2>/dev/null
+        return 0
+    fi
+    WS1_VERDICT="unknown no answer from the assignment reader within ${WS1_READER_TIME_LIMIT_SECONDS}s"
+    if work_dir="$(mktemp -d /private/var/tmp/agenshield-mdm.XXXXXX)" &&
+        write_assignment_reader "$work_dir/reader.js"; then
+        osascript -l JavaScript "$work_dir/reader.js" "$WS1_PREFS_DOMAIN" "$WS1_PREFS_FILE" "$WS1_MUNKI_DIR" \
+            "$MUNKI_STOCK_INSTALL_DIR" >"$work_dir/verdict" 2>/dev/null &
+        reader_id=$!
+        while kill -0 "$reader_id" 2>/dev/null && [ "$waited_tenths" -lt $((WS1_READER_TIME_LIMIT_SECONDS * 10)) ]; do
+            sleep 0.1
+            waited_tenths=$((waited_tenths + 1))
+        done
+        kill -KILL "$reader_id" 2>/dev/null
+        wait "$reader_id" 2>/dev/null
+        output="$(cat "$work_dir/verdict" 2>/dev/null)"
+    fi
+    [ -z "$work_dir" ] || rm -rf "$work_dir"
+    case "${output%%$'\n'*}" in
+        "wanted "?* | not-wanted | "unknown "?* | "queued "?* | "absent "?*) WS1_VERDICT="${output%%$'\n'*}" ;;
+    esac
+    [[ "$output" != *$'\n'* ]] || WS1_SOURCE="${output#*$'\n'}"
+    # Holds that are no assignment end. Unreadable assignments are transient (Munki read the same files moments
+    # earlier); the Hub's retry and workflow lists empty once an install goes through. About a day of checks of either
+    # goes on.
+    [[ "$WS1_VERDICT" == unknown* ]] || rm -f "$WS1_UNKNOWN_SINCE_FILE" 2>/dev/null
+    [[ "$WS1_VERDICT" == queued* ]] || rm -f "$WS1_QUEUED_SINCE_FILE" 2>/dev/null
+    case "$WS1_VERDICT" in
+        unknown*)
+            continue_hold "$WS1_UNKNOWN_SINCE_FILE"
+            [ "$WS1_HOLD_AGE" -lt "$WS1_HOLD_LIMIT_SECONDS" ] ||
+                WS1_VERDICT="absent unreadable for about a day of checks, ${WS1_VERDICT#unknown }"
+            ;;
+        queued*)
+            names="${WS1_VERDICT#queued }"
+            continue_hold "$WS1_QUEUED_SINCE_FILE"
+            if [ "$WS1_HOLD_AGE" -lt "$WS1_HOLD_LIMIT_SECONDS" ]; then
+                WS1_VERDICT="wanted $names - only in the Hub's retry or workflow lists"
+            else
+                WS1_VERDICT="allowed WS1-GUARD-STALE: $names only in the Hub's retry or workflow lists for about a day of checks"
+            fi
+            ;;
+    esac
+}
+# <<< Workspace ONE assignment guard <<<
+
+# Root-owned, not writable by a group or anyone else, no ACL entry that grants writing, and not a link.
+root_controlled() {
+    local checked_path="$1" mode
+    [ -e "$checked_path" ] && [ ! -L "$checked_path" ] || return 1
+    [ "$(stat -f %u "$checked_path" 2>/dev/null)" = "0" ] || return 1
+    mode="$(stat -f %Lp "$checked_path" 2>/dev/null)"
+    [[ "$mode" =~ ^[0-7]+$ ]] && [ $((8#$mode & 8#022)) -eq 0 ] || return 1
+    # shellcheck disable=SC2010 # ls -le is what lists a file's ACL entries
+    ! ls -led "$checked_path" 2>/dev/null |
+        grep -qiE '^[[:space:]]*[0-9]+:.* allow .*(write|append|add_file|add_subdirectory|delete_child)'
+}
+
+# The agenshield command and every directory above it, up to /Library, must be root's: no one else may replace it.
+cli_is_protected() {
+    [ -f "$CLI_PATH" ] && [ -x "$CLI_PATH" ] && root_controlled "$CLI_PATH" &&
+        root_controlled "${CLI_PATH%/*}" && root_controlled "${CLI_PATH%/*/*}" && root_controlled "${CLI_PATH%/*/*/*}"
+}
+
+run_with_time_limit() {
+    local time_limit_seconds="$1" command_pid waited_tenths=0
+    shift
+    set -m
+    "$@" </dev/null &
+    command_pid=$!
+    set +m
+    while kill -0 "$command_pid" 2>/dev/null; do
+        if [ "$waited_tenths" -ge $((time_limit_seconds * 10)) ]; then
+            kill -TERM -- "-$command_pid" 2>/dev/null
+            sleep 2
+            kill -KILL -- "-$command_pid" 2>/dev/null
+            wait "$command_pid" 2>/dev/null
+            return 124
+        fi
+        sleep 0.1
+        waited_tenths=$((waited_tenths + 1))
+    done
+    wait "$command_pid"
+}
+
+# The protected agenshield command lists uninstall --unattended (removes AgenShield asking nobody, whatever the profile
+# says); an unprotected one is never run. 0 = it does; 1 = it does not (older) or is absent; 2 = no answer, never older.
+cli_supports_unattended_uninstall() {
+    local help_file supported=2
+    cli_is_protected || return 1
+    help_file="$(mktemp /private/var/tmp/agenshield-mdm-help.XXXXXX)" || return 2
+    if run_with_time_limit "$HELP_TIME_LIMIT_SECONDS" "$CLI_PATH" uninstall --help >"$help_file" 2>/dev/null; then
+        supported=1
+        grep -qE '^[[:space:]]*(-[A-Za-z], )?--unattended([[:space:]]|$)' "$help_file" && supported=0
+    fi
+    rm -f "$help_file"
+    return "$supported"
+}
+
+PROFILE_FIRST="remove the AgenShield configuration profile from this Mac first (macOS then removes AgenShield's system extensions silently); the uninstall runs at the next check-in"
+
+if [ "$(id -u)" -ne 0 ]; then
+    refuse "this script must run as root, the way MDMs run scripts"
+fi
+
+if uninstall_is_running; then
+    refuse "another AgenShield uninstall is already running on this Mac"
+fi
+
+if agenshield_upgrade_running; then
+    refuse "AgenShield's own upgrade or install is running on this Mac"
+fi
+
+read_assignments
+case "$WS1_VERDICT" in
+    wanted*) refuse "another assignment still installs AgenShield (${WS1_VERDICT#wanted }) (read: $WS1_SOURCE)" ;;
+    unknown*) refuse "this Mac's Workspace ONE assignments could not be read (${WS1_VERDICT#unknown })" ;;
+    allowed*) log_line "Checked as without Workspace ONE's assignments: ${WS1_VERDICT#allowed }" ;;
+esac
+
+INSTALLED_VERSION="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$INFO_PLIST" 2>/dev/null)"
+log_line "AgenShield pre-uninstall starting (installed: ${INSTALLED_VERSION:-app not present})"
+
+UNATTENDED_PROBE=0
+cli_supports_unattended_uninstall || UNATTENDED_PROBE=$?
+if [ "$UNATTENDED_PROBE" -eq 0 ]; then
+    log_line "The installed agenshield command uninstalls unattended: system extensions a profile keeps stay inert, with the app, until the AgenShield profile is removed"
+    exit 0
+fi
+if [ "$UNATTENDED_PROBE" -eq 2 ]; then
+    refuse "the installed agenshield command did not answer, so it is not known how it uninstalls; nothing was changed"
+fi
+
+PRESENT_EXTENSIONS="$(present_extensions)"
+if [ "$PRESENT_EXTENSIONS" = "unknown" ]; then
+    refuse "the list of system extensions could not be read, so AgenShield's may still be loaded: $PROFILE_FIRST"
+fi
+if [ -n "$PRESENT_EXTENSIONS" ]; then
+    refuse "AgenShield's system extensions are still loaded ($(tr '\n' ' ' <<<"$PRESENT_EXTENSIONS")): $PROFILE_FIRST"
+fi
+
+log_line "No AgenShield system extension is loaded: the uninstall runs without asking anyone"
+exit 0
+}
+```
+
+  </Tab>
+</Tabs>
+
+## Uninstall
+
+Runs AgenShield's own silent uninstall.
+
+<Tabs sync={false}>
+  <Tab title="What it does" icon="list-checks">
+    - Runs only the `agenshield` command that the package installed, and only
+      when nobody but root can replace it.
+    - Switches protection off, removes the Mac from your device list in the
+      Frontegg Portal, then removes AgenShield.
+    - Checks that nothing is left.
+    - Profiles still installed: the extensions and the app stay on the Mac,
+      switched off, until the profiles are removed.
+    - The Mac could not be removed from your device list: AgenShield stays
+      installed, and the script fails so that your MDM tries again.
+    - Changes nothing while AgenShield updates itself; your MDM tries again
+      later.
+    - Runs for up to about 12 minutes. Give it a longer timeout where your MDM
+      has one.
+
+    **Exit `0`:** removed, or removed and waiting for the profiles' removal.
+    **Any other exit:** not removed. The reason is in the log, with any setting
+    to restore by hand.
+
+  </Tab>
+  <Tab title="Script" icon="code">
+
+```bash 05-uninstall.sh
+#!/bin/bash
+{ kit_script_whole=0; trap '[ "$kit_script_whole" = 1 ] || exit 1' EXIT; }
+# AgenShield MDM kit - Uninstall. Root, unattended, never asks anyone anything. A current AgenShield uninstalls itself
+# unattended; an older one runs only once the AgenShield profile is removed. Exit 0 = removed (or removed and waiting for
+# the profile's removal); any other exit = not removed, your MDM tries again later. Runs for at most about 12 minutes.
+
+# One block, read whole before any of it runs: a copy cut short anywhere runs nothing and exits 1.
+{
+kit_script_whole=1
+export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+exec </dev/null
+
+CLI_TIME_LIMIT_SECONDS=600
+HELP_TIME_LIMIT_SECONDS=60
+SERVICE_WAIT_SECONDS=60
+
+APP_PATH="/Applications/AgenShield.app"
+INFO_PLIST="$APP_PATH/Contents/Info.plist"
+CLI_PATH="/Library/AgenShield/bin/agenshield"
+SERVICE_LABEL="com.frontegg.AgenShield.daemon"
+SERVICE_PLIST="/Library/LaunchDaemons/$SERVICE_LABEL.plist"
+SYSTEM_LABELS="com.frontegg.AgenShield.daemon com.frontegg.AgenShield.privilege-helper com.frontegg.AgenShield.watchdog com.frontegg.AgenShield.broker"
+REMOVED_PATHS="/Library/AgenShield /opt/agenshield"
+UNINSTALL_RUNNING_MARKER="/var/run/agenshield-mdm-uninstall.pid"
+# AgenShield's own upgrade (JSON with its pid) and its package's install (a deadline).
+UPGRADE_LOCK="/var/run/com.frontegg.AgenShield.upgrade.lock"
+INSTALL_MARKER="/var/db/com.frontegg.AgenShield.lifecycle/installing"
+UPGRADE_LOCK_MAX_AGE_SECONDS=7200
+UPGRADE_CHILD_MAX_AGE_SECONDS=86400
+LOG_FILE="/Library/Logs/agenshield-mdm.log"
+STAGE="uninstall"
+ESCAPE_CHARACTER="$(printf '\033')"
+CREDENTIAL_PATTERN='token|secret|password|bearer|authorization|cookie|private|eyJ[A-Za-z0-9_-]{8,}'
+
+log_line() {
+    local stamped_line
+    stamped_line="$(date -u +%Y-%m-%dT%H:%M:%SZ) [$STAGE] $*"
+    echo "$stamped_line"
+    { echo "$stamped_line" >>"$LOG_FILE"; } 2>/dev/null
+}
+
+# Relays the command's last lines, minus colour codes and anything that names a credential.
+log_command_output() {
+    grep -viE "$CREDENTIAL_PATTERN" "$1" 2>/dev/null |
+        sed -E "s/${ESCAPE_CHARACTER}\[[0-9;]*[A-Za-z]//g" | grep -v '^[[:space:]]*$' | tail -n 40 |
+        while IFS= read -r output_line; do log_line "  | $output_line"; done
+}
+
+retry_later() {
+    log_line "FAILED: $1"
+    log_line "Your MDM tries the uninstall again at its next check-in"
+    exit 1
+}
+
+# Each AgenShield system extension still present (not on its way out), one per line, or "unknown" (list unreadable or
+# with no "N extension(s)" header).
+present_extensions() {
+    local extension_list bundle_id
+    if ! extension_list="$(systemextensionsctl list 2>/dev/null)" ||
+        ! grep -qE '^[[:space:]]*[0-9]+ extension\(s\)' <<<"$extension_list"; then
+        echo "unknown"
+        return
+    fi
+    for bundle_id in com.frontegg.AgenShield.es-extension com.frontegg.AgenShield.network-extension; do
+        if grep -F "$bundle_id (" <<<"$extension_list" | grep -qviE 'terminated|waiting to uninstall|uninstalled'; then
+            echo "$bundle_id"
+        fi
+    done
+}
+
+# Root-owned, not writable by a group or anyone else, no ACL entry that grants writing, and not a link.
+root_controlled() {
+    local checked_path="$1" mode
+    [ -e "$checked_path" ] && [ ! -L "$checked_path" ] || return 1
+    [ "$(stat -f %u "$checked_path" 2>/dev/null)" = "0" ] || return 1
+    mode="$(stat -f %Lp "$checked_path" 2>/dev/null)"
+    [[ "$mode" =~ ^[0-7]+$ ]] && [ $((8#$mode & 8#022)) -eq 0 ] || return 1
+    # shellcheck disable=SC2010 # ls -le is what lists a file's ACL entries
+    ! ls -led "$checked_path" 2>/dev/null |
+        grep -qiE '^[[:space:]]*[0-9]+:.* allow .*(write|append|add_file|add_subdirectory|delete_child)'
+}
+
+# The agenshield command and every directory above it, up to /Library, must be root's: no one else may replace it.
+cli_is_protected() {
+    [ -f "$CLI_PATH" ] && [ -x "$CLI_PATH" ] && root_controlled "$CLI_PATH" &&
+        root_controlled "${CLI_PATH%/*}" && root_controlled "${CLI_PATH%/*/*}" && root_controlled "${CLI_PATH%/*/*/*}"
+}
+
+# The protected agenshield command lists uninstall --unattended (removes AgenShield asking nobody, whatever the profile
+# says); an unprotected one is never run. 0 = it does; 1 = it does not (older) or is absent; 2 = no answer, never older.
+cli_supports_unattended_uninstall() {
+    local help_file supported=2
+    cli_is_protected || return 1
+    help_file="$(mktemp /private/var/tmp/agenshield-mdm-help.XXXXXX)" || return 2
+    if run_with_time_limit "$HELP_TIME_LIMIT_SECONDS" "$CLI_PATH" uninstall --help >"$help_file" 2>/dev/null; then
+        supported=1
+        grep -qE '^[[:space:]]*(-[A-Za-z], )?--unattended([[:space:]]|$)' "$help_file" && supported=0
+    fi
+    rm -f "$help_file"
+    return "$supported"
+}
+
+# Loaded, and answering: the uninstall releases this device in the cloud only through it.
+service_answers() {
+    local status_verdict
+    launchctl print "system/$SERVICE_LABEL" >/dev/null 2>&1 || return 1
+    status_verdict="$("$CLI_PATH" status --json 2>/dev/null </dev/null | plutil -extract verdict raw -o - - 2>/dev/null)"
+    case "$status_verdict" in
+        "" | starting | not-running) return 1 ;;
+    esac
+}
+
+# The home the background service runs for (it need not be the signed-in user's): an absolute path to a real
+# directory, never a link or the root of the disk.
+service_home() {
+    local home_path
+    home_path="$(/usr/libexec/PlistBuddy -c "Print :EnvironmentVariables:AGENSHIELD_USER_HOME" "$SERVICE_PLIST" 2>/dev/null)"
+    case "$home_path" in
+        /?*) [ -d "$home_path" ] && [ ! -L "$home_path" ] && echo "$home_path" ;;
+    esac
+}
+
+run_with_time_limit() {
+    local time_limit_seconds="$1" command_pid waited_tenths=0
+    shift
+    set -m
+    "$@" </dev/null &
+    command_pid=$!
+    set +m
+    while kill -0 "$command_pid" 2>/dev/null; do
+        if [ "$waited_tenths" -ge $((time_limit_seconds * 10)) ]; then
+            kill -TERM -- "-$command_pid" 2>/dev/null
+            sleep 2
+            kill -KILL -- "-$command_pid" 2>/dev/null
+            wait "$command_pid" 2>/dev/null
+            return 124
+        fi
+        sleep 0.1
+        waited_tenths=$((waited_tenths + 1))
+    done
+    wait "$command_pid"
+}
+
+# One field of the unattended uninstall's JSON result, without anything that names a credential.
+result_field() {
+    plutil -extract "$1" raw -o - - <<<"$UNATTENDED_RESULT" 2>/dev/null | grep -viE "$CREDENTIAL_PATTERN"
+}
+
+# The agenshield command releases this device in the cloud, removes AgenShield and verifies it; it starts the
+# background service itself and finds the service's home in its launch configuration. Exit 0: removed. Exit 2: removed,
+# but a profile keeps the system extensions, so they stay switched off, with the app and a root job that deletes it,
+# until the AgenShield profile is removed. Exit 3: refused, nothing changed. Anything else: failed, retried.
+uninstall_unattended() {
+    local result_file output_file cli_exit leftover_index=0 leftover
+    result_file="$(mktemp /private/var/tmp/agenshield-mdm-uninstall.XXXXXX)" || retry_later "could not create a temporary file"
+    output_file="$(mktemp /private/var/tmp/agenshield-mdm-uninstall.XXXXXX)" || retry_later "could not create a temporary file"
+    log_line "Running: agenshield uninstall --unattended --json"
+    run_with_time_limit "$CLI_TIME_LIMIT_SECONDS" env -u AGENSHIELD_USER_HOME "$CLI_PATH" uninstall --unattended --json \
+        >"$result_file" 2>"$output_file"
+    cli_exit=$?
+    log_command_output "$output_file"
+    UNATTENDED_RESULT="$(grep '^[[:space:]]*{' "$result_file" | tail -n 1)"
+    rm -f "$result_file" "$output_file"
+    log_line "agenshield uninstall exited $cli_exit (result: $(result_field result || echo none))"
+    # Settings a shielded target changed that no uninstall restores are reported on every result, success included.
+    while leftover="$(plutil -extract "leftovers.$leftover_index" raw -o - - <<<"$UNATTENDED_RESULT" 2>/dev/null)"; do
+        case "$leftover" in
+            "restore "*) grep -qviE "$CREDENTIAL_PATTERN" <<<"$leftover" && log_line "  to do by hand: $leftover" ;;
+        esac
+        leftover_index=$((leftover_index + 1))
+    done
+    leftover_index=0
+    case "$cli_exit" in
+        0)
+            log_line "AgenShield is removed"
+            exit 0
+            ;;
+        2)
+            log_line "AgenShield is removed; its security extensions are inert and will be removed with the AgenShield profile, and the inactive app with them"
+            exit 0
+            ;;
+        3) retry_later "refused, nothing changed: $(result_field reason || echo "no reason given")" ;;
+        124) retry_later "agenshield uninstall did not finish within ${CLI_TIME_LIMIT_SECONDS}s and was stopped" ;;
+    esac
+    while leftover="$(plutil -extract "leftovers.$leftover_index" raw -o - - <<<"$UNATTENDED_RESULT" 2>/dev/null)"; do
+        grep -qviE "$CREDENTIAL_PATTERN" <<<"$leftover" && log_line "  still present: $leftover"
+        leftover_index=$((leftover_index + 1))
+    done
+    retry_later "agenshield uninstall failed (exit $cli_exit)$(result_field reason | sed 's/^/: /')"
+}
+
+# AgenShield's own upgrade or install is running: the root-owned upgrade lock names its live child, AgenShield's or the
+# installer (the child's start time as the lock recorded it holds it through sleep for a day; an older lock without one
+# counts for UPGRADE_LOCK_MAX_AGE_SECONDS), or the root-owned install marker is due within that bound while an installer
+# runs. Anything else (a stale, planted or linked file, a reused pid, a marker a failed install left) is ignored.
+agenshield_upgrade_running() {
+    local now lock_time lock_json lock_pid recorded_start live_start deadline
+    now="$(date +%s)"
+    if [ -f "$UPGRADE_LOCK" ] && [ ! -L "$UPGRADE_LOCK" ] && [ "$(stat -f %u "$UPGRADE_LOCK" 2>/dev/null)" = "0" ]; then
+        lock_time="$(stat -f %m "$UPGRADE_LOCK" 2>/dev/null)"
+        # The lock is one line of JSON; its fields are read without a JSON tool.
+        lock_json="$(head -c 4096 "$UPGRADE_LOCK" 2>/dev/null)"
+        lock_pid="$(sed -nE 's/.*"pid"[[:space:]]*:[[:space:]]*([0-9]{1,10})([^0-9].*)?$/\1/p' <<<"$lock_json" | head -n 1)"
+        recorded_start="$(sed -nE 's/.*"pidStartedAt"[[:space:]]*:[[:space:]]*([0-9]{10,16})([^0-9].*)?$/\1/p' <<<"$lock_json" | head -n 1)"
+        if [[ "$lock_time" =~ ^[0-9]{1,12}$ && "$lock_pid" =~ ^[1-9][0-9]{0,9}$ ]] && kill -0 "$lock_pid" 2>/dev/null; then
+            case "$(ps -o comm= -p "$lock_pid" 2>/dev/null)" in
+                *agenshield* | */installer | installer)
+                    if [ -z "$recorded_start" ]; then
+                        [ $((now - lock_time)) -lt "$UPGRADE_LOCK_MAX_AGE_SECONDS" ] && return 0
+                    else
+                        live_start="$(LC_ALL=C TZ=UTC0 ps -o lstart= -p "$lock_pid" 2>/dev/null | sed 's/[[:space:]]*$//')"
+                        live_start="$(LC_ALL=C TZ=UTC0 date -j -f '%a %b %e %T %Y' "$live_start" +%s 2>/dev/null)"
+                        [[ "$live_start" =~ ^[0-9]{1,12}$ ]] && [ $((live_start - recorded_start / 1000)) -le 2 ] &&
+                            [ $((recorded_start / 1000 - live_start)) -le 2 ] &&
+                            [ $((now - lock_time)) -lt "$UPGRADE_CHILD_MAX_AGE_SECONDS" ] && return 0
+                    fi
+                    ;;
+            esac
+        fi
+    fi
+    [ -f "$INSTALL_MARKER" ] && [ ! -L "$INSTALL_MARKER" ] && [ "$(stat -f %u "$INSTALL_MARKER" 2>/dev/null)" = "0" ] &&
+        { pgrep -qx installer || pgrep -qx Installer; } || return 1
+    deadline="$(head -c 32 "$INSTALL_MARKER" 2>/dev/null | tr -d '[:space:]')"
+    [[ "$deadline" =~ ^[0-9]{1,12}$ ]] && [ "$deadline" -gt "$now" ] &&
+        [ $((deadline - now)) -le "$UPGRADE_LOCK_MAX_AGE_SECONDS" ]
+}
+
+# Everything the uninstall must have removed that is still here, one per line.
+list_leftovers() {
+    local job_label removed_path plist_path present_extension
+    for job_label in $SYSTEM_LABELS; do
+        launchctl print "system/$job_label" >/dev/null 2>&1 && echo "service $job_label"
+    done
+    for removed_path in "$CLI_PATH" $REMOVED_PATHS "$APP_PATH"; do
+        [ -e "$removed_path" ] && echo "$removed_path"
+    done
+    for plist_path in /Library/LaunchDaemons/com.frontegg.AgenShield.*.plist; do
+        [ -e "$plist_path" ] && echo "$plist_path"
+    done
+    for present_extension in $(present_extensions); do
+        echo "system extension $present_extension"
+    done
+}
+
+if [ "$(id -u)" -ne 0 ]; then
+    retry_later "this script must run as root, the way MDMs run scripts"
+fi
+
+if agenshield_upgrade_running; then
+    retry_later "AgenShield's own upgrade or install is running on this Mac, so nothing was changed"
+fi
+
+echo "$$" >"$UNINSTALL_RUNNING_MARKER"
+trap 'rm -f "$UNINSTALL_RUNNING_MARKER"' EXIT
+
+INSTALLED_VERSION="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$INFO_PLIST" 2>/dev/null)"
+log_line "AgenShield uninstall starting (installed: ${INSTALLED_VERSION:-app not present})"
+
+UNATTENDED_PROBE=0
+cli_supports_unattended_uninstall || UNATTENDED_PROBE=$?
+case "$UNATTENDED_PROBE" in
+    0) uninstall_unattended ;;
+    2) retry_later "the installed agenshield command did not answer, so it is not known how it uninstalls; nothing was changed" ;;
+esac
+
+PRESENT_EXTENSIONS="$(present_extensions)"
+if [ -n "$PRESENT_EXTENSIONS" ]; then
+    retry_later "AgenShield's system extensions are still loaded or could not be read, so nothing was changed. Remove the AgenShield configuration profile from this Mac first (macOS then removes them silently)"
+fi
+
+if ! cli_is_protected; then
+    retry_later "$CLI_PATH is missing, or it or a directory above it is not root's alone, so it was not run and nothing was changed"
+fi
+
+WAITED_SECONDS=0
+until service_answers; do
+    if [ "$WAITED_SECONDS" -ge "$SERVICE_WAIT_SECONDS" ]; then
+        retry_later "AgenShield's background service is not answering, so this device could not be released in the cloud; nothing was changed. AgenShield's watchdog restarts the service"
+    fi
+    sleep 5
+    WAITED_SECONDS=$((WAITED_SECONDS + 5))
+done
+
+CLI_ENVIRONMENT=()
+SERVICE_HOME="$(service_home)"
+[ -z "$SERVICE_HOME" ] || CLI_ENVIRONMENT=("AGENSHIELD_USER_HOME=$SERVICE_HOME")
+
+OUTPUT_FILE="$(mktemp /private/var/tmp/agenshield-mdm-uninstall.XXXXXX)" || retry_later "could not create a temporary file"
+log_line "Running: agenshield uninstall --force --yes"
+run_with_time_limit "$CLI_TIME_LIMIT_SECONDS" env "${CLI_ENVIRONMENT[@]}" "$CLI_PATH" uninstall --force --yes >"$OUTPUT_FILE" 2>&1
+CLI_EXIT=$?
+log_command_output "$OUTPUT_FILE"
+if grep -qiE 'deregistration (FAILED|SKIPPED|DID NOT complete)|revoke (this|the) device' "$OUTPUT_FILE" 2>/dev/null; then
+    log_line "WARNING: this device is still registered in the cloud. Remove it in the Frontegg Portal (Devices) before AgenShield is installed on this Mac again"
+fi
+rm -f "$OUTPUT_FILE"
+log_line "agenshield uninstall exited $CLI_EXIT"
+[ "$CLI_EXIT" != "124" ] || retry_later "agenshield uninstall did not finish within ${CLI_TIME_LIMIT_SECONDS}s and was stopped"
+
+LEFTOVERS="$(list_leftovers)"
+if [ -n "$LEFTOVERS" ]; then
+    log_line "Still present:"
+    while IFS= read -r leftover; do log_line "  - $leftover"; done <<<"$LEFTOVERS"
+    retry_later "the uninstall did not remove everything"
+fi
+
+log_line "AgenShield is removed"
+exit 0
+}
+```
+
+  </Tab>
+</Tabs>
+
+## Post-uninstall
+
+Confirms that nothing of AgenShield is left.
+
+<Tabs sync={false}>
+  <Tab title="What it does" icon="list-checks">
+    - Checks that AgenShield's services, command and app are gone.
+    - Checks that both extensions are gone or wait for a restart.
+    - Accepts the switched-off extensions and app that a profile still keeps.
+    - Clears AgenShield's installer receipts. This is the only change it makes.
+    - Warns when anything else of AgenShield is still there.
+
+    **Exit `0`:** removed. **Any other exit:** removed, with a warning.
+
+  </Tab>
+  <Tab title="Script" icon="code">
+
+```bash 06-post-uninstall.sh
+#!/bin/bash
+{ kit_script_whole=0; trap '[ "$kit_script_whole" = 1 ] || exit 1' EXIT; }
+# AgenShield MDM kit - Post-Uninstall. Confirms nothing of AgenShield is left, system extensions included, or only what a
+# profile keeps switched off until it is removed, and logs what remains. Changes nothing but AgenShield's installer
+# receipts and the kit's own check records. Exit 0 = removed; any other exit = removed, with a warning in the log. Runs
+# in a few seconds.
+
+# One block, read whole before any of it runs: a copy cut short anywhere runs nothing and exits 1.
+{
+kit_script_whole=1
+export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+exec </dev/null
+
+APP_PATH="/Applications/AgenShield.app"
+CLI_PATH="/Library/AgenShield/bin/agenshield"
+SYSTEM_LABELS="com.frontegg.AgenShield.daemon com.frontegg.AgenShield.privilege-helper com.frontegg.AgenShield.watchdog com.frontegg.AgenShield.broker"
+RECEIPTS="com.frontegg.agenshield.core com.frontegg.agenshield.app com.frontegg.agenshield.bootstrap com.frontegg.agenshield"
+CLEANUP_JOB_LABEL="com.frontegg.AgenShield.uninstall-finisher"
+CLEANUP_JOB_PLIST="/Library/LaunchDaemons/$CLEANUP_JOB_LABEL.plist"
+UNINSTALL_PENDING_RECORD="/Library/Preferences/com.frontegg.AgenShield.uninstall-pending.plist"
+PAUSE_FILE="/var/db/com.frontegg.AgenShield/emergency-disable"
+LOG_FILE="/Library/Logs/agenshield-mdm.log"
+# What the Uninstall Check keeps between checks: how long a Workspace ONE hold has lasted, and its last answers.
+KIT_CHECK_RECORDS="/var/db/agenshield-mdm-ws1-unknown.since /var/db/agenshield-mdm-ws1-queued.since /var/run/agenshield-mdm-uninstall-check.last /var/run/agenshield-mdm-uninstall-check-assignment.last"
+STAGE="post-uninstall"
+
+log_line() {
+    local stamped_line
+    stamped_line="$(date -u +%Y-%m-%dT%H:%M:%SZ) [$STAGE] $*"
+    echo "$stamped_line"
+    { echo "$stamped_line" >>"$LOG_FILE"; } 2>/dev/null
+}
+
+# Prints one AgenShield system extension's state: enabled, waiting-for-user, disabled or another live state while a row of
+# it is not on its way out; pending-removal when every row is; absent when there is none; unknown when the list cannot be
+# read or has no "N extension(s)" header.
+extension_state() {
+    local extension_list live_rows live_state
+    if ! extension_list="$(systemextensionsctl list 2>/dev/null)" ||
+        ! grep -qE '^[[:space:]]*[0-9]+ extension\(s\)' <<<"$extension_list"; then
+        echo "unknown"
+        return
+    fi
+    if ! grep -qF "$1 (" <<<"$extension_list"; then
+        echo "absent"
+        return
+    fi
+    live_rows="$(grep -F "$1 (" <<<"$extension_list" | grep -viE 'terminated|waiting to uninstall|uninstalled')"
+    if [ -z "$live_rows" ]; then
+        echo "pending-removal"
+    elif grep -q '\[activated enabled\]' <<<"$live_rows"; then
+        echo "enabled"
+    elif grep -q '\[activated waiting for user\]' <<<"$live_rows"; then
+        echo "waiting-for-user"
+    elif grep -q '\[activated disabled\]' <<<"$live_rows"; then
+        echo "disabled"
+    else
+        live_state="$(sed -nE '1s/.*\[([^]]*)\][[:space:]]*$/\1/p' <<<"$live_rows" | tr ' ' '-')"
+        echo "${live_state:-present}"
+    fi
+}
+
+# The unattended uninstall's resting state while a profile keeps AgenShield's system extensions: nothing left but the
+# inactive app, switched off by AgenShield's root-owned pause file, and the root cleanup job that deletes them once
+# macOS drops the extensions (the AgenShield profile's removal), every piece of it there: the app's executable, the
+# pending record (with the cleanup recorded complete), the job's plist (it must survive a restart), the loaded job, and
+# its program, the root-owned agenshield command, kept for it until it has finished.
+inert_state_holds() {
+    local job_label plist_path
+    [ -f "$CLI_PATH" ] && [ ! -L "$CLI_PATH" ] && [ "$(stat -f %u "$CLI_PATH" 2>/dev/null)" = "0" ] || return 1
+    [ ! -e /opt/agenshield ] || return 1
+    [ -x "$APP_PATH/Contents/MacOS/AgenShield" ] && [ -f "$UNINSTALL_PENDING_RECORD" ] && [ -f "$CLEANUP_JOB_PLIST" ] || return 1
+    # The uninstall records its cleanup complete last, after every removal: without it the run stopped part way.
+    [ "$(plutil -extract CleanupComplete raw -o - "$UNINSTALL_PENDING_RECORD" 2>/dev/null)" = "true" ] || return 1
+    for job_label in $SYSTEM_LABELS; do
+        ! launchctl print "system/$job_label" >/dev/null 2>&1 || return 1
+    done
+    for plist_path in /Library/LaunchDaemons/com.frontegg.AgenShield.*.plist; do
+        [ ! -e "$plist_path" ] || [ "$plist_path" = "$CLEANUP_JOB_PLIST" ] || return 1
+    done
+    launchctl print "system/$CLEANUP_JOB_LABEL" >/dev/null 2>&1 &&
+        [ -f "$PAUSE_FILE" ] && [ ! -L "$PAUSE_FILE" ] &&
+        [ "$(stat -f %u "$PAUSE_FILE" 2>/dev/null)" = "0" ]
+}
+
+log_line "AgenShield post-uninstall starting"
+
+RUNNING_JOBS=""
+for job_label in $SYSTEM_LABELS; do
+    if launchctl print "system/$job_label" >/dev/null 2>&1; then
+        RUNNING_JOBS="$RUNNING_JOBS $job_label"
+    fi
+done
+
+for receipt_id in $RECEIPTS; do
+    pkgutil --forget "$receipt_id" >/dev/null 2>&1
+done
+REMAINING_RECEIPTS="$(pkgutil --pkgs 2>/dev/null | grep -c '^com\.frontegg\.agenshield')"
+for record_path in $KIT_CHECK_RECORDS; do
+    rm -f "$record_path" 2>/dev/null
+done
+
+ES_STATE="$(extension_state com.frontegg.AgenShield.es-extension)"
+NE_STATE="$(extension_state com.frontegg.AgenShield.network-extension)"
+log_line "System extensions: endpoint security $ES_STATE, network $NE_STATE"
+log_line "Installer receipts left: $REMAINING_RECEIPTS"
+
+if [ -n "$RUNNING_JOBS" ]; then
+    log_line "FAILED: AgenShield services are still loaded:$RUNNING_JOBS"
+    exit 1
+fi
+
+if inert_state_holds; then
+    log_line "AgenShield is removed; its security extensions stay inert until the AgenShield profile is removed, and then the inactive app is deleted"
+    exit 0
+fi
+
+if [ -e "$CLI_PATH" ]; then
+    log_line "FAILED: the agenshield command is still installed at $CLI_PATH"
+    exit 1
+fi
+
+if [ -e "$APP_PATH" ]; then
+    log_line "FAILED: $APP_PATH is still present"
+    exit 1
+fi
+
+for extension_state_value in "$ES_STATE" "$NE_STATE"; do
+    case "$extension_state_value" in
+        absent | pending-removal) ;;
+        *)
+            log_line "FAILED: an AgenShield system extension is still loaded or its state could not be read ($extension_state_value)"
+            exit 1
+            ;;
+    esac
+done
+
+if [ "$ES_STATE" = "pending-removal" ] || [ "$NE_STATE" = "pending-removal" ]; then
+    log_line "AgenShield is removed; macOS deletes the switched-off extension files at the next restart"
+fi
+log_line "AgenShield is removed"
+exit 0
+}
+```
+
+  </Tab>
+</Tabs>
+
+## Uninstall check
+
+Tells your MDM whether there is anything of AgenShield to remove.
+
+<Tabs sync={false}>
+  <Tab title="What it does" icon="list-checks">
+    Asks for the removal when any of these is on the Mac:
+
+    - the AgenShield app
+    - the `agenshield` command
+    - AgenShield's background services
+    - AgenShield's installer receipts
+
+    It never asks while a removal is running, or when a finished removal only
+    waits for the profile to go. When Workspace ONE runs it, it also never asks
+    while another AgenShield app is still assigned to the Mac, or while the
+    Mac's app assignments cannot be read, for about a day of checks at most (see
+    [Keep one AgenShield app](../../../deployment/mdm/macos/workspace-one.mdx#keep-one-agenshield-app)).
+    It logs only when its answer changes.
+
+    **Exit `0`:** removal needed. **Exit `1`:** nothing to remove.
+
+  </Tab>
+  <Tab title="Script" icon="code">
+
+```bash 07-uninstall-check.sh
+#!/bin/bash
+{ kit_script_whole=0; trap '[ "$kit_script_whole" = 1 ] || exit 1' EXIT; }
+# AgenShield MDM kit - Uninstall Check. Tells your MDM whether there is anything of AgenShield to remove. Read-only.
+# Exit 0 = something of AgenShield is installed and the uninstall should run; exit 1 = nothing to remove, or (on a
+# Workspace ONE Mac) another of its assignments still installs AgenShield. Runs in a few seconds.
+
+# One block, read whole before any of it runs: a copy cut short anywhere runs nothing and exits 1.
+{
+kit_script_whole=1
+export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+exec </dev/null
+
+APP_PATH="/Applications/AgenShield.app"
+CLI_PATH="/Library/AgenShield/bin/agenshield"
+SYSTEM_LABELS="com.frontegg.AgenShield.daemon com.frontegg.AgenShield.privilege-helper com.frontegg.AgenShield.watchdog"
+CLEANUP_JOB_LABEL="com.frontegg.AgenShield.uninstall-finisher"
+CLEANUP_JOB_PLIST="/Library/LaunchDaemons/$CLEANUP_JOB_LABEL.plist"
+UNINSTALL_PENDING_RECORD="/Library/Preferences/com.frontegg.AgenShield.uninstall-pending.plist"
+PAUSE_FILE="/var/db/com.frontegg.AgenShield/emergency-disable"
+UNINSTALL_RUNNING_MARKER="/var/run/agenshield-mdm-uninstall.pid"
+# Written by the Workspace ONE kit before it became the MDM kit; read so a removal it started is still seen.
+EARLIER_UNINSTALL_RUNNING_MARKER="/var/run/agenshield-workspace-one-uninstall.pid"
+LOG_FILE="/Library/Logs/agenshield-mdm.log"
+LAST_RESULT_FILE="/var/run/agenshield-mdm-uninstall-check.last"
+LAST_ASSIGNMENT_FILE="/var/run/agenshield-mdm-uninstall-check-assignment.last"
+STAGE="uninstall-check"
+
+log_line() {
+    local stamped_line
+    stamped_line="$(date -u +%Y-%m-%dT%H:%M:%SZ) [$STAGE] $*"
+    echo "$stamped_line"
+    { echo "$stamped_line" >>"$LOG_FILE"; } 2>/dev/null
+}
+
+log_when_changed() { # $1 = the line, $2 = the file that keeps the last one (the result's by default)
+    local result_line="$1" last_result_file="${2:-$LAST_RESULT_FILE}"
+    if [ "$(cat "$last_result_file" 2>/dev/null)" = "$result_line" ]; then
+        echo "$result_line"
+        return
+    fi
+    { echo "$result_line" >"$last_result_file"; } 2>/dev/null
+    log_line "$result_line"
+}
+
+# >>> Workspace ONE assignment guard: generated, the same in the Pre-Uninstall and Uninstall Check scripts >>>
+# Workspace ONE's Hub runs its Munki, and through it each app's scripts; the reader below finds what that Munki is told
+# to install from its preference domain and folders. Nothing here runs unless the Hub runs this script.
+WS1_PREFS_DOMAIN="AirWatchManagedInstalls"
+WS1_PREFS_FILE="/Library/Preferences/AirWatchManagedInstalls.plist"
+WS1_HUB_FOLDER="/Library/Application Support/AirWatch"
+WS1_MUNKI_DIR="/Library/Application Support/AirWatch/Data/Munki"
+# The Hub's Python (a link into its Munki folder, where its framework runs as Python.app) and the Munki it runs.
+WS1_HUB_PYTHON="/usr/local/hub/python3"
+WS1_MUNKI_PROGRAM="/Library/Application Support/AirWatch/Data/Munki/bin/.managedsoftwareupdate.py"
+MUNKI_STOCK_INSTALL_DIR="/Library/Managed Installs"
+# AllowRemovalWhileAssigned (a boolean) in the AgenShield profile lets a removal go on while assigned. Nothing else of
+# the profile is read.
+AGENSHIELD_MANAGED_PREFERENCES="/Library/Managed Preferences/com.frontegg.AgenShield.plist"
+WS1_READER_TIME_LIMIT_SECONDS=30
+# A hold that is no assignment (assignments that cannot be read, or AgenShield only in the Hub's retry and workflow
+# lists) ends after about a day of checks: each check adds the time since the one before, at most WS1_HOLD_STEP_SECONDS
+# (so a night asleep counts as one step, never as a day), until WS1_HOLD_LIMIT_SECONDS. A check over
+# WS1_HOLD_RESET_SECONDS after the last starts the count again.
+WS1_HOLD_LIMIT_SECONDS=86400
+WS1_HOLD_STEP_SECONDS=10800
+WS1_HOLD_RESET_SECONDS=1209600
+WS1_UNKNOWN_SINCE_FILE="/var/db/agenshield-mdm-ws1-unknown.since"
+WS1_QUEUED_SINCE_FILE="/var/db/agenshield-mdm-ws1-queued.since"
+
+# Whether process $1 is the Hub's: root's, and its program (never its command line, which can name any path) is in the
+# Hub's folder (its daemon hubd, its Munki), or is the Hub's Python running Munki.
+ws1_hub_process() {
+    local program
+    [ "$(ps -o uid= -p "$1" 2>/dev/null | tr -d '[:space:]')" = "0" ] || return 1
+    program="$(ps -o comm= -p "$1" 2>/dev/null)"
+    case "$program" in
+        "$WS1_HUB_PYTHON" | "$WS1_HUB_FOLDER"/*/Python.app/Contents/MacOS/Python)
+            [[ "$(ps -o command= -p "$1" 2>/dev/null)" == *"$WS1_MUNKI_PROGRAM"* ]] ;;
+        "$WS1_HUB_FOLDER"/* | hubd) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# Whether Workspace ONE's Hub runs this script: an ancestor process is the Hub's. Any other MDM, or a person, never is.
+ws1_hub_runs_this() {
+    local process_id="$PPID" depth=0
+    while [ "$depth" -lt 16 ] && [[ "$process_id" =~ ^[0-9]+$ ]] && [ "$process_id" -gt 1 ]; do
+        ws1_hub_process "$process_id" && return 0
+        process_id="$(ps -o ppid= -p "$process_id" 2>/dev/null | tr -d '[:space:]')"
+        depth=$((depth + 1))
+    done
+    return 1
+}
+
+write_assignment_reader() {
+    cat >"$1" <<'JXA'
+ObjC.import('Foundation');
+
+// What Workspace ONE's Hub tells its Munki to install, read as Munki reads it. Prints the verdict, then what was read:
+//   wanted <names>  another assignment still installs AgenShield (the names Munki gives those items)
+//   queued <names>  only the Hub's retry or workflow lists name such an item (they empty once an install goes through)
+//   not-wanted      none does
+//   unknown <why>   the Hub's manifest is there but could not be read
+//   absent <why>    none of the Hub's Munki data is there
+// Arguments: the preference domain, its file, the Hub's Munki folder, Munki's stock Managed Installs folder.
+
+var APP_PATH = /^\/Applications\/AgenShield\.app\/?$/;
+var BUNDLE_ID = 'com.frontegg.AgenShield';
+var RECEIPT = /^com\.frontegg\.agenshield/;
+// The kit's own check scripts, in a record whose name is the admin's choice.
+var KIT_MARK = /AgenShield (MDM kit|for Workspace ONE) - (Uninstall|Install) Check/;
+// The names the Hub hard-codes.
+var HUB_REPO = 'Munki_Repo';
+var HUB_MANIFEST = 'device_manifest.plist';
+var HUB_INSTALL_DIR = 'Managed Installs';
+var MAX_INCLUDE_DEPTH = 10;
+var files = $.NSFileManager.defaultManager;
+
+function exists(path) {
+  return Boolean(path) && files.fileExistsAtPath(path);
+}
+
+// A property list's value, or null when it is missing or cannot be read.
+function load(path) {
+  if (!exists(path)) return null;
+  var data = $.NSData.dataWithContentsOfFile(path);
+  if (data.isNil()) return null;
+  var value = $.NSPropertyListSerialization.propertyListWithDataOptionsFormatError(data, 0, null, null);
+  return value.isNil() ? null : ObjC.deepUnwrap(value);
+}
+
+// Whether a folder holds anything.
+function hasEntries(dir) {
+  var entries = ObjC.deepUnwrap(files.contentsOfDirectoryAtPathError(dir, null));
+  return Array.isArray(entries) && entries.length > 0;
+}
+
+function sameContent(left, right) {
+  var leftData = $.NSData.dataWithContentsOfFile(left);
+  var rightData = $.NSData.dataWithContentsOfFile(right);
+  return !leftData.isNil() && !rightData.isNil() && leftData.isEqualToData(rightData);
+}
+
+function isDict(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function list(value) {
+  return Array.isArray(value) ? value : [];
+}
+
+function text(value) {
+  return typeof value === 'string' && value.length > 0 ? value : null;
+}
+
+// A file:// URL as a path, percent-decoded as Munki decodes it.
+function fileUrlPath(url) {
+  if (!text(url) || url.indexOf('file://') !== 0) return null;
+  var parsed = $.NSURL.URLWithString(url);
+  return parsed.isNil() ? null : ObjC.unwrap(parsed.path);
+}
+
+// dir/name, never outside dir.
+function inside(dir, name) {
+  if (!dir || !text(name) || name[0] === '/' || name.split('/').indexOf('..') >= 0) return null;
+  var path = dir + '/' + name;
+  return exists(path) ? path : null;
+}
+
+// Munki's bare name for a manifest entry: its basename, a version split off at '--', else at '-', only before a
+// digit (split_name_and_version), in Unicode NFC. Names are compared exactly, case-sensitively.
+function bareName(entry) {
+  var name = String(entry).split('/').pop();
+  var delimiters = ['--', '-'];
+  for (var index = 0; index < delimiters.length; index++) {
+    var at = name.lastIndexOf(delimiters[index]);
+    if (at > 0 && /^[0-9]/.test(name.slice(at + delimiters[index].length))) {
+      name = name.slice(0, at);
+      break;
+    }
+  }
+  return name.normalize('NFC');
+}
+
+// AgenShield's items by what they install, never by their name: each record's name is the admin's choice.
+function installsAgenShield(item) {
+  if (!isDict(item)) return false;
+  var byReceipt = list(item.receipts).some(function (receipt) {
+    return isDict(receipt) && RECEIPT.test(String(receipt.packageid));
+  });
+  var byApp = list(item.installs).some(function (entry) {
+    return isDict(entry) && (APP_PATH.test(String(entry.path)) || entry.CFBundleIdentifier === BUNDLE_ID);
+  });
+  var byKitScript = KIT_MARK.test(String(item.uninstallcheck_script)) || KIT_MARK.test(String(item.installcheck_script));
+  return byReceipt || byApp || byKitScript;
+}
+
+function run(argv) {
+  var domain = argv[0];
+  var prefsFile = argv[1];
+  var munkiDir = argv[2];
+  var stockInstallDir = argv[3];
+  var read = [];
+  var notes = [];
+
+  // Preferences as Munki reads them: the domain (a profile, root's, then /Library/Preferences), then its file.
+  var defaults = $.NSUserDefaults.alloc.initWithSuiteName(domain);
+  var filePrefs = load(prefsFile) || {};
+  function pref(key) {
+    var value = defaults.isNil() ? $() : defaults.objectForKey(key);
+    return value.isNil() ? filePrefs[key] : ObjC.deepUnwrap(value);
+  }
+
+  // An unset ManagedInstallDir: Munki's stock default first (the Hub's Munki keeps stock defaults), then the Hub's.
+  var installDirs = text(pref('ManagedInstallDir'))
+    ? [pref('ManagedInstallDir')]
+    : [stockInstallDir, munkiDir + '/' + HUB_INSTALL_DIR];
+  var repo = fileUrlPath(pref('SoftwareRepoURL')) || munkiDir + '/' + HUB_REPO;
+  var repoManifests = fileUrlPath(pref('ManifestURL')) || repo + '/manifests';
+  var repoCatalogs = fileUrlPath(pref('CatalogURL')) || repo + '/catalogs';
+  var clientIdentifier = text(pref('ClientIdentifier')) || HUB_MANIFEST;
+  var hubData = munkiDir + '/' + HUB_REPO + '/MunkiData';
+
+  function inInstallDirs(subdir, name) {
+    for (var index = 0; index < installDirs.length; index++) {
+      var path = inside(installDirs[index] + '/' + subdir, name);
+      if (path) return path;
+    }
+    return null;
+  }
+
+  function manifestPath(name) {
+    return inInstallDirs('manifests', name) || inside(repoManifests, name);
+  }
+
+  // The copy Munki fetched for this run, then the repository's, then the path the Hub hard-codes.
+  var main = manifestPath(clientIdentifier);
+  if (!main) {
+    repo = munkiDir + '/' + HUB_REPO;
+    repoCatalogs = repo + '/catalogs';
+    main = inside(repo + '/manifests', HUB_MANIFEST);
+  }
+  if (!main) {
+    // No manifest: absent only when none of the Hub's Munki data is there either. With some of it left, the manifest
+    // is being rewritten or was lost, and that is unknown, never a go-ahead.
+    var leftovers = [repoManifests, repo + '/catalogs', hubData]
+      .concat(
+        installDirs
+          .filter(function (dir) {
+            return dir !== stockInstallDir;
+          })
+          .map(function (dir) {
+            return dir + '/manifests';
+          }),
+      )
+      .filter(hasEntries);
+    if (leftovers.length > 0) return 'unknown no Munki manifest beside other Munki data\n' + leftovers.join(', ');
+    return 'absent no Munki manifest\n' + installDirs[0] + '/manifests/' + clientIdentifier;
+  }
+  var repoCopy = inside(repoManifests, clientIdentifier);
+  if (repoCopy && repoCopy !== main && !sameContent(repoCopy, main)) notes.push('the repository copy differs');
+
+  var installs = [];
+  var uninstalls = [];
+  var optional = [];
+  var catalogNames = [];
+  var problems = [];
+  var visited = {};
+  var conditionals = 0;
+
+  // A manifest is walked once per context, as the catalogs it inherits and whether it sits under a condition decide
+  // what its entries mean: one included again with another context is walked again. Cycles end, the contexts being few.
+  function visitKey(path, inheritedCatalogs, conditional) {
+    return JSON.stringify([path, inheritedCatalogs, conditional]);
+  }
+
+  // A manifest's managed installs, each with the catalogs Munki resolves it in, with its included manifests and
+  // conditional items; an included manifest or conditional item without catalogs of its own (none, or an empty list)
+  // inherits its parent's, as Munki does. A removal under a condition is not known to apply, as conditions are not
+  // evaluated, so it is left out of the removals.
+  function walk(path, manifest, inheritedCatalogs, depth, conditional) {
+    if (path) {
+      visited[visitKey(path, inheritedCatalogs, conditional)] = true;
+      if (read.indexOf(path) < 0) read.push(path);
+    }
+    if (!isDict(manifest)) {
+      problems.push('unreadable ' + (path || 'conditional item'));
+      return;
+    }
+    var catalogs = list(manifest.catalogs).length > 0 ? manifest.catalogs : inheritedCatalogs;
+    catalogs.forEach(function (name) {
+      if (catalogNames.indexOf(name) < 0) catalogNames.push(name);
+    });
+    list(manifest.managed_installs).forEach(function (entry) {
+      installs.push({ name: bareName(entry), catalogs: catalogs });
+    });
+    if (!conditional) {
+      list(manifest.managed_uninstalls).forEach(function (entry) {
+        uninstalls.push(bareName(entry));
+      });
+    }
+    list(manifest.optional_installs).forEach(function (entry) {
+      optional.push(bareName(entry));
+    });
+    // Conditions are not evaluated: a conditional install counts.
+    list(manifest.conditional_items).forEach(function (item) {
+      conditionals++;
+      walk(null, item, catalogs, depth + 1, true);
+    });
+    list(manifest.included_manifests).forEach(function (name) {
+      var included = depth < MAX_INCLUDE_DEPTH ? manifestPath(String(name)) : null;
+      if (!included) problems.push('missing included manifest ' + name);
+      else if (!visited[visitKey(included, catalogs, conditional)]) {
+        walk(included, load(included), catalogs, depth + 1, conditional);
+      }
+    });
+  }
+
+  var top = load(main);
+  walk(main, top, [], 0, false);
+  var hubManifest = isDict(top) ? top : {};
+  // The local-only and self-service manifests use the main manifest's catalogs, as Munki does.
+  var mainCatalogs = list(hubManifest.catalogs);
+
+  // The Hub's own sections. An install it keeps downloading or retrying, and its workflow apps, are queued: wanted for a
+  // while, as the Hub empties those lists once an install goes through. An assigned app is wanted when the Hub pushes it:
+  // its sync catalog item's PushMode (the Hub's kPushModeForSyncEnt) is Auto, not OnDemand; appPushMode, the key the Hub
+  // reports an app's push mode under, is accepted too. unmanaged_installs is left out: with Desired State Management
+  // off nothing installs it again.
+  var queued = [];
+  list(hubManifest.partial_downloads)
+    .concat(list(hubManifest.failed_installs), list(hubManifest.workflow_apps_list))
+    .forEach(function (entry) {
+      queued.push(bareName(entry));
+    });
+  var pushed = {};
+  list(load(hubData + '/sync_entitlements_catalog.plist')).forEach(function (item) {
+    if (isDict(item) && text(item.name) && (item.PushMode === 'Auto' || item.appPushMode === 'Auto')) {
+      pushed[item.name.normalize('NFC')] = true;
+    }
+  });
+  var hubAssigned = [];
+  list(hubManifest.assigned_apps_list).forEach(function (entry) {
+    if (pushed[bareName(entry)] === true) hubAssigned.push(bareName(entry));
+  });
+
+  // The local-only manifest; Munki reads one it cannot parse as nothing.
+  var localOnly = inInstallDirs('manifests', pref('LocalOnlyManifest'));
+  if (localOnly) {
+    var localManifest = load(localOnly);
+    if (isDict(localManifest)) walk(localOnly, localManifest, mainCatalogs, 0, false);
+    else notes.push('skipped unreadable ' + localOnly);
+  }
+
+  // A person's self-service choices count only for items the manifests offer; Munki reads anything but a dictionary
+  // as no choices.
+  installDirs.forEach(function (dir) {
+    var path = inside(dir + '/manifests', 'SelfServeManifest');
+    if (!path) return;
+    read.push(path);
+    var choices = load(path);
+    list(isDict(choices) ? choices.managed_installs : null).forEach(function (entry) {
+      if (optional.indexOf(bareName(entry)) >= 0) installs.push({ name: bareName(entry), catalogs: mainCatalogs });
+    });
+  });
+
+  // AgenShield's item names in each catalog: the manifests', then the Hub's own two. Munki skips a catalog it cannot
+  // read (null here).
+  var catalogItems = Object.create(null);
+  function collect(path) {
+    var catalog = load(path);
+    if (!Array.isArray(catalog)) return null;
+    read.push(path);
+    var names = Object.create(null);
+    catalog.forEach(function (item) {
+      if (installsAgenShield(item) && text(item.name)) names[item.name.normalize('NFC')] = true;
+    });
+    return names;
+  }
+  catalogNames.forEach(function (name) {
+    catalogItems[String(name)] = collect(inInstallDirs('catalogs', String(name)) || inside(repoCatalogs, String(name)));
+    if (!catalogItems[String(name)]) notes.push('skipped catalog ' + name);
+  });
+  var hubCatalogs = [collect(hubData + '/wf_apps_catalog.plist'), collect(hubData + '/sync_entitlements_catalog.plist')];
+
+  // Whether a name is AgenShield's in the catalogs its entry resolves in, the Hub's two included; with none named or
+  // one of them unread, whether the name says AgenShield.
+  function isAgenShield(name, catalogs) {
+    var found = catalogs
+      .map(function (catalog) {
+        return catalogItems[String(catalog)];
+      })
+      .concat(hubCatalogs)
+      .some(function (items) {
+        return Boolean(items) && items[name] === true;
+      });
+    var unread =
+      catalogs.length === 0 ||
+      catalogs.some(function (catalog) {
+        return !catalogItems[String(catalog)];
+      });
+    return found || (unread && /agenshield/i.test(name));
+  }
+
+  // Wanted: installed by an assignment, AgenShield's by its content (or, with a catalog unread, by its name). Munki's
+  // own installs count even when also ordered removed: Munki keeps an item in managed_installs and skips only that
+  // name's removal, so another record's removal would still take the install it keeps. The Hub's own lists do not:
+  // the Hub drops an assigned app that is also ordered removed, and a removal order outranks a retry. They resolve in
+  // every catalog read, as before.
+  var removing = {};
+  uninstalls.forEach(function (name) {
+    removing[name] = true;
+  });
+  function inEveryCatalog(name) {
+    return { name: name, catalogs: catalogNames };
+  }
+  function agenshieldNames(entries, kept, minusRemovals) {
+    entries.forEach(function (entry) {
+      if (kept.indexOf(entry.name) >= 0 || (minusRemovals && removing[entry.name] === true)) return;
+      if (isAgenShield(entry.name, entry.catalogs)) kept.push(entry.name);
+    });
+    return kept;
+  }
+  var kept = agenshieldNames(hubAssigned.map(inEveryCatalog), agenshieldNames(installs, [], false), true);
+  var keptQueued = agenshieldNames(queued.map(inEveryCatalog), kept.slice(), true).slice(kept.length);
+  if (conditionals > 0) notes.push(conditionals + ' conditional item(s) counted without their conditions');
+
+  // An assignment first; then unreadable manifests, as an assignment may hide in them; then the Hub's lists alone.
+  var verdict =
+    kept.length > 0
+      ? 'wanted ' + kept.concat(keptQueued).join(', ')
+      : problems.length > 0
+        ? 'unknown ' + problems[0]
+        : keptQueued.length > 0
+          ? 'queued ' + keptQueued.join(', ')
+          : 'not-wanted';
+  return (verdict + '\n' + read.concat(notes).join(', ')).replace(/[^\x20-\x7E\n]/g, '?');
+}
+JXA
+}
+
+# Counts one more check of the hold kept in file $1 (the seconds held so far, then the last check's time, one per line)
+# and sets WS1_HOLD_AGE to the seconds held. A missing, linked or unreadable record, one from the future, one over the
+# limit, or a last check over WS1_HOLD_RESET_SECONDS ago starts the count at 0.
+continue_hold() {
+    local now held last step
+    now="$(date +%s)"
+    held="$(sed -n 1p "$1" 2>/dev/null)"
+    last="$(sed -n 2p "$1" 2>/dev/null)"
+    if [ -L "$1" ] || ! [[ "$held" =~ ^[0-9]{1,6}$ && "$last" =~ ^[0-9]{1,12}$ ]] || [ "$held" -gt "$WS1_HOLD_LIMIT_SECONDS" ] ||
+        [ "$last" -gt "$now" ] || [ $((now - last)) -gt "$WS1_HOLD_RESET_SECONDS" ]; then
+        held=0
+    else
+        step=$((now - last))
+        [ "$step" -le "$WS1_HOLD_STEP_SECONDS" ] || step="$WS1_HOLD_STEP_SECONDS"
+        held=$((held + step))
+        [ "$held" -le "$WS1_HOLD_LIMIT_SECONDS" ] || held="$WS1_HOLD_LIMIT_SECONDS"
+    fi
+    rm -f "$1" 2>/dev/null
+    { printf '%s\n%s\n' "$held" "$now" >"$1"; } 2>/dev/null
+    WS1_HOLD_AGE="$held"
+}
+
+# Sets WS1_VERDICT and WS1_SOURCE (what was read). Verdicts: wanted <names> (refuse), unknown <why> (refuse),
+# allowed <why> or absent <why> (go on, logged), not-wanted (go on). Under anything but Workspace ONE's Hub: not-wanted,
+# nothing read.
+read_assignments() {
+    local work_dir="" reader_id waited_tenths=0 output="" names
+    WS1_VERDICT="not-wanted"
+    WS1_SOURCE=""
+    ws1_hub_runs_this || return 0
+    if [ "$(plutil -extract AllowRemovalWhileAssigned raw -expect bool -o - "$AGENSHIELD_MANAGED_PREFERENCES" 2>/dev/null)" = "true" ]; then
+        WS1_VERDICT="allowed AllowRemovalWhileAssigned is true in the AgenShield profile"
+        WS1_SOURCE="$AGENSHIELD_MANAGED_PREFERENCES"
+        rm -f "$WS1_UNKNOWN_SINCE_FILE" "$WS1_QUEUED_SINCE_FILE" 2>/dev/null
+        return 0
+    fi
+    WS1_VERDICT="unknown no answer from the assignment reader within ${WS1_READER_TIME_LIMIT_SECONDS}s"
+    if work_dir="$(mktemp -d /private/var/tmp/agenshield-mdm.XXXXXX)" &&
+        write_assignment_reader "$work_dir/reader.js"; then
+        osascript -l JavaScript "$work_dir/reader.js" "$WS1_PREFS_DOMAIN" "$WS1_PREFS_FILE" "$WS1_MUNKI_DIR" \
+            "$MUNKI_STOCK_INSTALL_DIR" >"$work_dir/verdict" 2>/dev/null &
+        reader_id=$!
+        while kill -0 "$reader_id" 2>/dev/null && [ "$waited_tenths" -lt $((WS1_READER_TIME_LIMIT_SECONDS * 10)) ]; do
+            sleep 0.1
+            waited_tenths=$((waited_tenths + 1))
+        done
+        kill -KILL "$reader_id" 2>/dev/null
+        wait "$reader_id" 2>/dev/null
+        output="$(cat "$work_dir/verdict" 2>/dev/null)"
+    fi
+    [ -z "$work_dir" ] || rm -rf "$work_dir"
+    case "${output%%$'\n'*}" in
+        "wanted "?* | not-wanted | "unknown "?* | "queued "?* | "absent "?*) WS1_VERDICT="${output%%$'\n'*}" ;;
+    esac
+    [[ "$output" != *$'\n'* ]] || WS1_SOURCE="${output#*$'\n'}"
+    # Holds that are no assignment end. Unreadable assignments are transient (Munki read the same files moments
+    # earlier); the Hub's retry and workflow lists empty once an install goes through. About a day of checks of either
+    # goes on.
+    [[ "$WS1_VERDICT" == unknown* ]] || rm -f "$WS1_UNKNOWN_SINCE_FILE" 2>/dev/null
+    [[ "$WS1_VERDICT" == queued* ]] || rm -f "$WS1_QUEUED_SINCE_FILE" 2>/dev/null
+    case "$WS1_VERDICT" in
+        unknown*)
+            continue_hold "$WS1_UNKNOWN_SINCE_FILE"
+            [ "$WS1_HOLD_AGE" -lt "$WS1_HOLD_LIMIT_SECONDS" ] ||
+                WS1_VERDICT="absent unreadable for about a day of checks, ${WS1_VERDICT#unknown }"
+            ;;
+        queued*)
+            names="${WS1_VERDICT#queued }"
+            continue_hold "$WS1_QUEUED_SINCE_FILE"
+            if [ "$WS1_HOLD_AGE" -lt "$WS1_HOLD_LIMIT_SECONDS" ]; then
+                WS1_VERDICT="wanted $names - only in the Hub's retry or workflow lists"
+            else
+                WS1_VERDICT="allowed WS1-GUARD-STALE: $names only in the Hub's retry or workflow lists for about a day of checks"
+            fi
+            ;;
+    esac
+}
+# <<< Workspace ONE assignment guard <<<
+
+uninstall_is_running() {
+    local marker_file uninstall_pid
+    for marker_file in "$UNINSTALL_RUNNING_MARKER" "$EARLIER_UNINSTALL_RUNNING_MARKER"; do
+        uninstall_pid="$(cat "$marker_file" 2>/dev/null)"
+        [ -n "$uninstall_pid" ] && kill -0 "$uninstall_pid" 2>/dev/null && return 0
+    done
+    return 1
+}
+
+# The unattended uninstall's resting state while a profile keeps AgenShield's system extensions: nothing left but the
+# inactive app, switched off by AgenShield's root-owned pause file, and the root cleanup job that deletes them once
+# macOS drops the extensions (the AgenShield profile's removal), every piece of it there: the app's executable, the
+# pending record (with the cleanup recorded complete), the job's plist (it must survive a restart), the loaded job, and
+# its program, the root-owned agenshield command, kept for it until it has finished.
+inert_state_holds() {
+    local job_label plist_path
+    [ -f "$CLI_PATH" ] && [ ! -L "$CLI_PATH" ] && [ "$(stat -f %u "$CLI_PATH" 2>/dev/null)" = "0" ] || return 1
+    [ ! -e /opt/agenshield ] || return 1
+    [ -x "$APP_PATH/Contents/MacOS/AgenShield" ] && [ -f "$UNINSTALL_PENDING_RECORD" ] && [ -f "$CLEANUP_JOB_PLIST" ] || return 1
+    # The uninstall records its cleanup complete last, after every removal: without it the run stopped part way.
+    [ "$(plutil -extract CleanupComplete raw -o - "$UNINSTALL_PENDING_RECORD" 2>/dev/null)" = "true" ] || return 1
+    for job_label in $SYSTEM_LABELS; do
+        ! launchctl print "system/$job_label" >/dev/null 2>&1 || return 1
+    done
+    for plist_path in /Library/LaunchDaemons/com.frontegg.AgenShield.*.plist; do
+        [ ! -e "$plist_path" ] || [ "$plist_path" = "$CLEANUP_JOB_PLIST" ] || return 1
+    done
+    launchctl print "system/$CLEANUP_JOB_LABEL" >/dev/null 2>&1 &&
+        [ -f "$PAUSE_FILE" ] && [ ! -L "$PAUSE_FILE" ] &&
+        [ "$(stat -f %u "$PAUSE_FILE" 2>/dev/null)" = "0" ]
+}
+
+find_installed_part() {
+    local job_label plist_path
+    if [ -d "$APP_PATH" ]; then
+        echo "the app"
+        return
+    fi
+    if [ -e "$CLI_PATH" ]; then
+        echo "the agenshield command"
+        return
+    fi
+    for job_label in $SYSTEM_LABELS; do
+        if launchctl print "system/$job_label" >/dev/null 2>&1; then
+            echo "the $job_label service"
+            return
+        fi
+    done
+    for plist_path in /Library/LaunchDaemons/com.frontegg.AgenShield.*.plist; do
+        [ -e "$plist_path" ] || continue
+        echo "$plist_path"
+        return
+    done
+    if pkgutil --pkgs 2>/dev/null | grep -q '^com\.frontegg\.agenshield'; then
+        echo "an installer receipt"
+    fi
+}
+
+# Your MDM runs this check only while it processes a removal. A removal ordered for another app record of AgenShield
+# (a second upload, an older record, a retired version) must never remove the install an assignment still wants: that
+# assignment would install it again at once, and the two would alternate.
+# Each verdict names the files it was read from, logged when it changes.
+read_assignments
+case "$WS1_VERDICT" in
+    wanted*)
+        rm -f "$LAST_ASSIGNMENT_FILE"
+        log_when_changed "Another assignment still installs AgenShield (${WS1_VERDICT#wanted }) - nothing to remove (read: $WS1_SOURCE)"
+        exit 1
+        ;;
+    unknown*)
+        rm -f "$LAST_ASSIGNMENT_FILE"
+        log_when_changed "This Mac's Workspace ONE assignments could not be read - nothing removed; retried at the next check-in (${WS1_VERDICT#unknown }; read: ${WS1_SOURCE:-nothing})"
+        exit 1
+        ;;
+    # The AgenShield profile allows the removal, or AgenShield has been only in the Hub's retry or workflow lists for a
+    # day: the check goes on as without the assignments.
+    allowed*)
+        log_when_changed "Checked as without Workspace ONE's assignments: ${WS1_VERDICT#allowed } (read: ${WS1_SOURCE:-nothing})" "$LAST_ASSIGNMENT_FILE"
+        ;;
+    # The Hub without any of its Munki data (Munki cannot be removing anything then, and a moved layout must never make
+    # AgenShield impossible to remove), or assignments unreadable for a day: the check goes on as without them.
+    absent*)
+        log_when_changed "WS1-GUARD-UNKNOWN: this Mac's Workspace ONE assignments could not be used (${WS1_VERDICT#absent }; looked at: ${WS1_SOURCE:-nothing}) - checked as without them" "$LAST_ASSIGNMENT_FILE"
+        ;;
+    *)
+        [ -z "$WS1_SOURCE" ] ||
+            log_when_changed "No Workspace ONE assignment installs AgenShield (read: $WS1_SOURCE)" "$LAST_ASSIGNMENT_FILE"
+        ;;
+esac
+
+if uninstall_is_running; then
+    log_when_changed "An AgenShield uninstall is running - nothing to start"
+    exit 1
+fi
+
+if inert_state_holds; then
+    log_when_changed "AgenShield is removed; its security extensions stay inert until the AgenShield profile is removed - nothing to uninstall"
+    exit 1
+fi
+
+INSTALLED_PART="$(find_installed_part)"
+if [ -n "$INSTALLED_PART" ]; then
+    log_when_changed "AgenShield is installed ($INSTALLED_PART present) - uninstall needed"
+    exit 0
+fi
+
+log_when_changed "AgenShield is not installed - nothing to uninstall"
+exit 1
+}
+```
+
+  </Tab>
+</Tabs>
+
+## Variants for other script slots
+
+Two MDM conventions differ from the seven fields above. For each, the kit
+carries the same scripts, already set up, so you change nothing by hand.
+
+### Inventory check
+
+The install check with `MODE="value"`: it prints `current`, `outdated`,
+`missing`, `damaged`, `uninstalling` or `upgrading` and always exits `0`. Use it where your
+MDM stores what a script prints: an Intune custom attribute, a Workspace ONE
+sensor, or a JumpCloud command.
+
+<Tabs sync={false}>
+  <Tab title="What it does" icon="list-checks">
+    - Makes the same checks as the install check, and changes nothing.
+    - Prints only the state; the log line goes to
+      `/Library/Logs/agenshield-mdm.log`.
+    - Runs in a few seconds; checking the app's signature is the slow part.
+
+  </Tab>
+  <Tab title="Script" icon="code">
+
+```bash inventory-check.sh
+#!/bin/bash
+{ MODE="value"; kit_script_whole=0; trap '[ "$kit_script_whole" = 1 ] || { [ "$MODE" != audit ] || exit 0; exit 1; }' EXIT; }
+# AgenShield MDM kit - Inventory Check, generated from 01-install-check.sh with MODE="value": prints current,
+# outdated, missing, damaged, uninstalling or upgrading and exits 0, for an MDM that stores what a script prints.
+# AgenShield MDM kit - Install Check. Tells your MDM whether this Mac needs the AgenShield package. Read-only.
+# MODE, set on line 2, sets how your MDM reads the answer (a copy cut short answers "nothing to do" in it):
+#   installcheck  exit 0 = install needed, exit 1 = installed and current (the default)
+#   audit         exit 0 = installed and current, exit 1 = install needed
+#   attribute     prints <result>STATE</result> and exits 0
+#   value         prints STATE alone and exits 0
+# STATE is current, outdated, missing, damaged, uninstalling or upgrading. Runs in a few seconds (the signature check is
+# the slow part).
+
+# One block, read whole before any of it runs: a copy cut short anywhere runs nothing and exits 1.
+{
+kit_script_whole=1
+export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+exec </dev/null
+
+MIN_VERSION=""
+
+APP_PATH="/Applications/AgenShield.app"
+INFO_PLIST="$APP_PATH/Contents/Info.plist"
+CLI_PATH="/Library/AgenShield/bin/agenshield"
+SERVICE_PLIST="/Library/LaunchDaemons/com.frontegg.AgenShield.daemon.plist"
+UNINSTALL_PENDING_RECORD="/Library/Preferences/com.frontegg.AgenShield.uninstall-pending.plist"
+BUNDLE_ID="com.frontegg.AgenShield"
+TEAM_ID="3R2X6557U2"
+UNINSTALL_RUNNING_MARKER="/var/run/agenshield-mdm-uninstall.pid"
+# Written by the Workspace ONE kit before it became the MDM kit; read so a removal it started is still seen.
+EARLIER_UNINSTALL_RUNNING_MARKER="/var/run/agenshield-workspace-one-uninstall.pid"
+# AgenShield's own upgrade (JSON with its pid) and its package's install (a deadline).
+UPGRADE_LOCK="/var/run/com.frontegg.AgenShield.upgrade.lock"
+INSTALL_MARKER="/var/db/com.frontegg.AgenShield.lifecycle/installing"
+UPGRADE_LOCK_MAX_AGE_SECONDS=7200
+UPGRADE_CHILD_MAX_AGE_SECONDS=86400
+LOG_FILE="/Library/Logs/agenshield-mdm.log"
+LAST_RESULT_FILE="/var/run/agenshield-mdm-install-check.last"
+STAGE="install-check"
+
+# In the attribute and value modes the output is the answer itself, so the log line goes to the log file only.
+log_line() {
+    local stamped_line
+    stamped_line="$(date -u +%Y-%m-%dT%H:%M:%SZ) [$STAGE] $*"
+    case "$MODE" in
+        attribute | value) ;;
+        *) echo "$stamped_line" ;;
+    esac
+    { echo "$stamped_line" >>"$LOG_FILE"; } 2>/dev/null
+}
+
+log_when_changed() {
+    local result_line="$1"
+    if [ "$(cat "$LAST_RESULT_FILE" 2>/dev/null)" = "$result_line" ]; then
+        case "$MODE" in
+            attribute | value) ;;
+            *) echo "$result_line" ;;
+        esac
+        return
+    fi
+    { echo "$result_line" >"$LAST_RESULT_FILE"; } 2>/dev/null
+    log_line "$result_line"
+}
+
+read_app_key() {
+    if [ -f "$INFO_PLIST" ]; then
+        /usr/libexec/PlistBuddy -c "Print :$1" "$INFO_PLIST" 2>/dev/null
+    fi
+}
+
+# Compares numeric dot lists part by part (missing parts are 0): prints -1, 0 or 1.
+compare_numbers() {
+    local left_parts right_parts part_index left_part right_part
+    IFS=. read -r -a left_parts <<<"$1"
+    IFS=. read -r -a right_parts <<<"$2"
+    for part_index in 0 1 2 3; do
+        left_part="${left_parts[part_index]:-0}"
+        right_part="${right_parts[part_index]:-0}"
+        if [ "$left_part" -gt "$right_part" ]; then
+            echo 1
+            return
+        fi
+        if [ "$left_part" -lt "$right_part" ]; then
+            echo -1
+            return
+        fi
+    done
+    echo 0
+}
+
+# AgenShield's release order: the CalVer base first; then a stable release above every pre-release of its base;
+# then, between pre-releases of one base, the later build stamp (alpha < beta < rc only on an equal stamp).
+version_at_least() {
+    local installed_base="${1%%-*}" minimum_base="${2%%-*}" installed_pre="" minimum_pre="" order
+    local installed_stamp minimum_stamp
+    [ "$installed_base" = "$1" ] || installed_pre="${1#*-}"
+    [ "$minimum_base" = "$2" ] || minimum_pre="${2#*-}"
+    if ! [[ "$installed_base" =~ ^[0-9]+(\.[0-9]+)*$ ]] || ! [[ "$minimum_base" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+        return 1
+    fi
+    order="$(compare_numbers "$installed_base" "$minimum_base")"
+    [ "$order" = "0" ] || { [ "$order" = "1" ]; return; }
+    [ -n "$installed_pre" ] || return 0
+    [ -n "$minimum_pre" ] || return 1
+    installed_stamp="$(sed -E 's/^(alpha|beta|rc)\.?//' <<<"$installed_pre")"
+    minimum_stamp="$(sed -E 's/^(alpha|beta|rc)\.?//' <<<"$minimum_pre")"
+    if ! [[ "$installed_stamp" =~ ^[0-9]+(\.[0-9]+)*$ ]] || ! [[ "$minimum_stamp" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+        return 1
+    fi
+    order="$(compare_numbers "$installed_stamp" "$minimum_stamp")"
+    [ "$order" = "0" ] || { [ "$order" = "1" ]; return; }
+    [ "$(channel_rank "$installed_pre")" -ge "$(channel_rank "$minimum_pre")" ]
+}
+
+channel_rank() {
+    case "$1" in
+        alpha*) echo 0 ;;
+        beta*) echo 1 ;;
+        rc*) echo 2 ;;
+        *) echo 3 ;;
+    esac
+}
+
+uninstall_is_running() {
+    local marker_file uninstall_pid
+    for marker_file in "$UNINSTALL_RUNNING_MARKER" "$EARLIER_UNINSTALL_RUNNING_MARKER"; do
+        uninstall_pid="$(cat "$marker_file" 2>/dev/null)"
+        [ -n "$uninstall_pid" ] && kill -0 "$uninstall_pid" 2>/dev/null && return 0
+    done
+    return 1
+}
+
+# AgenShield's own upgrade or install is running: the root-owned upgrade lock names its live child, AgenShield's or the
+# installer (the child's start time as the lock recorded it holds it through sleep for a day; an older lock without one
+# counts for UPGRADE_LOCK_MAX_AGE_SECONDS), or the root-owned install marker is due within that bound while an installer
+# runs. Anything else (a stale, planted or linked file, a reused pid, a marker a failed install left) is ignored.
+agenshield_upgrade_running() {
+    local now lock_time lock_json lock_pid recorded_start live_start deadline
+    now="$(date +%s)"
+    if [ -f "$UPGRADE_LOCK" ] && [ ! -L "$UPGRADE_LOCK" ] && [ "$(stat -f %u "$UPGRADE_LOCK" 2>/dev/null)" = "0" ]; then
+        lock_time="$(stat -f %m "$UPGRADE_LOCK" 2>/dev/null)"
+        # The lock is one line of JSON; its fields are read without a JSON tool.
+        lock_json="$(head -c 4096 "$UPGRADE_LOCK" 2>/dev/null)"
+        lock_pid="$(sed -nE 's/.*"pid"[[:space:]]*:[[:space:]]*([0-9]{1,10})([^0-9].*)?$/\1/p' <<<"$lock_json" | head -n 1)"
+        recorded_start="$(sed -nE 's/.*"pidStartedAt"[[:space:]]*:[[:space:]]*([0-9]{10,16})([^0-9].*)?$/\1/p' <<<"$lock_json" | head -n 1)"
+        if [[ "$lock_time" =~ ^[0-9]{1,12}$ && "$lock_pid" =~ ^[1-9][0-9]{0,9}$ ]] && kill -0 "$lock_pid" 2>/dev/null; then
+            case "$(ps -o comm= -p "$lock_pid" 2>/dev/null)" in
+                *agenshield* | */installer | installer)
+                    if [ -z "$recorded_start" ]; then
+                        [ $((now - lock_time)) -lt "$UPGRADE_LOCK_MAX_AGE_SECONDS" ] && return 0
+                    else
+                        live_start="$(LC_ALL=C TZ=UTC0 ps -o lstart= -p "$lock_pid" 2>/dev/null | sed 's/[[:space:]]*$//')"
+                        live_start="$(LC_ALL=C TZ=UTC0 date -j -f '%a %b %e %T %Y' "$live_start" +%s 2>/dev/null)"
+                        [[ "$live_start" =~ ^[0-9]{1,12}$ ]] && [ $((live_start - recorded_start / 1000)) -le 2 ] &&
+                            [ $((recorded_start / 1000 - live_start)) -le 2 ] &&
+                            [ $((now - lock_time)) -lt "$UPGRADE_CHILD_MAX_AGE_SECONDS" ] && return 0
+                    fi
+                    ;;
+            esac
+        fi
+    fi
+    [ -f "$INSTALL_MARKER" ] && [ ! -L "$INSTALL_MARKER" ] && [ "$(stat -f %u "$INSTALL_MARKER" 2>/dev/null)" = "0" ] &&
+        { pgrep -qx installer || pgrep -qx Installer; } || return 1
+    deadline="$(head -c 32 "$INSTALL_MARKER" 2>/dev/null | tr -d '[:space:]')"
+    [[ "$deadline" =~ ^[0-9]{1,12}$ ]] && [ "$deadline" -gt "$now" ] &&
+        [ $((deadline - now)) -le "$UPGRADE_LOCK_MAX_AGE_SECONDS" ]
+}
+
+detect_state() {
+    local bundle_id signing_team
+
+    if uninstall_is_running; then
+        echo "uninstalling"
+        return
+    fi
+    # AgenShield's own upgrade swaps the app while it runs: never read that moment as missing or damaged.
+    if agenshield_upgrade_running; then
+        echo "upgrading"
+        return
+    fi
+    if [ ! -d "$APP_PATH" ]; then
+        echo "missing"
+        return
+    fi
+    if [ -f "$UNINSTALL_PENDING_RECORD" ] && [ ! -f "$SERVICE_PLIST" ]; then
+        echo "uninstalled (only the inactive app waits for the AgenShield profile's removal)"
+        return
+    fi
+    bundle_id="$(read_app_key CFBundleIdentifier)"
+    signing_team="$(codesign -dv "$APP_PATH" 2>&1 | awk -F= '/^TeamIdentifier=/ {print $2}')"
+    if [ "$bundle_id" != "$BUNDLE_ID" ] || [ "$signing_team" != "$TEAM_ID" ] || [ ! -x "$CLI_PATH" ] ||
+        [ ! -f "$SERVICE_PLIST" ] || ! codesign --verify --deep --strict "$APP_PATH" >/dev/null 2>&1; then
+        echo "damaged"
+        return
+    fi
+    if [ -n "$MIN_VERSION" ] && ! version_at_least "$INSTALLED_VERSION" "$MIN_VERSION"; then
+        echo "outdated"
+        return
+    fi
+    echo "current"
+}
+
+case "$MODE" in
+    installcheck | audit | attribute | value) ;;
+    *)
+        echo "MODE must be installcheck, audit, attribute or value, not \"$MODE\"" >&2
+        exit 2
+        ;;
+esac
+
+INSTALLED_VERSION="$(read_app_key CFBundleShortVersionString)"
+STATE="$(detect_state)"
+
+# The short state an inventory reads: the uninstalled state with only the inactive app left counts as missing.
+case "$STATE" in
+    uninstalled*) REPORTED_STATE="missing" ;;
+    *) REPORTED_STATE="$STATE" ;;
+esac
+
+case "$STATE" in
+    current | uninstalling | upgrading)
+        INSTALL_NEEDED="false"
+        log_when_changed "AgenShield ${INSTALLED_VERSION:-not installed}: $STATE - no install needed"
+        ;;
+    *)
+        INSTALL_NEEDED="true"
+        log_when_changed "AgenShield ${INSTALLED_VERSION:-not installed}: $STATE - install needed"
+        ;;
+esac
+
+case "$MODE:$INSTALL_NEEDED" in
+    installcheck:true | audit:false) exit 0 ;;
+    installcheck:false | audit:true) exit 1 ;;
+    attribute:*) echo "<result>$REPORTED_STATE</result>" ;;
+    value:*) echo "$REPORTED_STATE" ;;
+esac
+exit 0
+}
+```
+
+  </Tab>
+</Tabs>
+
+### Remove
+
+The uninstall script, then the post-uninstall script, in one script. Use it
+where your MDM has a single slot for a removal: an Intune shell script, or a
+JumpCloud command.
+
+<Tabs sync={false}>
+  <Tab title="What it does" icon="list-checks">
+    - Runs the [uninstall script](#uninstall), unchanged.
+    - When that succeeded, runs the [post-uninstall script](#post-uninstall),
+      unchanged.
+    - Exits with the code of the step that did not succeed, or `0`.
+    - Runs for up to about 12 minutes.
+
+  </Tab>
+  <Tab title="Script" icon="code">
+
+```bash remove.sh
+#!/bin/bash
+{ kit_script_whole=0; trap '[ "$kit_script_whole" = 1 ] || exit 1' EXIT; }
+# AgenShield MDM kit - Remove, generated from 05-uninstall.sh and 06-post-uninstall.sh. For an MDM with one removal slot:
+# runs the Uninstall and, once it succeeded, the Post-Uninstall, both unchanged. Exit 0 = removed (or removed and waiting
+# for the profile's removal); any other exit = the exit of the step that did not succeed, its reason in the log. Runs for
+# at most about 12 minutes.
+
+# One block, read whole before any of it runs: a copy cut short anywhere runs nothing and exits 1.
+{
+kit_script_whole=1
+export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+exec </dev/null
+
+WORK_DIR="$(mktemp -d /private/var/tmp/agenshield-mdm-remove.XXXXXX)" || {
+    echo "AgenShield remove: could not create a temporary directory; nothing was changed"
+    exit 1
+}
+trap 'rm -rf "$WORK_DIR"' EXIT
+
+cat >"$WORK_DIR/05-uninstall.sh" <<'AGENSHIELD_KIT_UNINSTALL'
+#!/bin/bash
+{ kit_script_whole=0; trap '[ "$kit_script_whole" = 1 ] || exit 1' EXIT; }
+# AgenShield MDM kit - Uninstall. Root, unattended, never asks anyone anything. A current AgenShield uninstalls itself
+# unattended; an older one runs only once the AgenShield profile is removed. Exit 0 = removed (or removed and waiting for
+# the profile's removal); any other exit = not removed, your MDM tries again later. Runs for at most about 12 minutes.
+
+# One block, read whole before any of it runs: a copy cut short anywhere runs nothing and exits 1.
+{
+kit_script_whole=1
+export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+exec </dev/null
+
+CLI_TIME_LIMIT_SECONDS=600
+HELP_TIME_LIMIT_SECONDS=60
+SERVICE_WAIT_SECONDS=60
+
+APP_PATH="/Applications/AgenShield.app"
+INFO_PLIST="$APP_PATH/Contents/Info.plist"
+CLI_PATH="/Library/AgenShield/bin/agenshield"
+SERVICE_LABEL="com.frontegg.AgenShield.daemon"
+SERVICE_PLIST="/Library/LaunchDaemons/$SERVICE_LABEL.plist"
+SYSTEM_LABELS="com.frontegg.AgenShield.daemon com.frontegg.AgenShield.privilege-helper com.frontegg.AgenShield.watchdog com.frontegg.AgenShield.broker"
+REMOVED_PATHS="/Library/AgenShield /opt/agenshield"
+UNINSTALL_RUNNING_MARKER="/var/run/agenshield-mdm-uninstall.pid"
+# AgenShield's own upgrade (JSON with its pid) and its package's install (a deadline).
+UPGRADE_LOCK="/var/run/com.frontegg.AgenShield.upgrade.lock"
+INSTALL_MARKER="/var/db/com.frontegg.AgenShield.lifecycle/installing"
+UPGRADE_LOCK_MAX_AGE_SECONDS=7200
+UPGRADE_CHILD_MAX_AGE_SECONDS=86400
+LOG_FILE="/Library/Logs/agenshield-mdm.log"
+STAGE="uninstall"
+ESCAPE_CHARACTER="$(printf '\033')"
+CREDENTIAL_PATTERN='token|secret|password|bearer|authorization|cookie|private|eyJ[A-Za-z0-9_-]{8,}'
+
+log_line() {
+    local stamped_line
+    stamped_line="$(date -u +%Y-%m-%dT%H:%M:%SZ) [$STAGE] $*"
+    echo "$stamped_line"
+    { echo "$stamped_line" >>"$LOG_FILE"; } 2>/dev/null
+}
+
+# Relays the command's last lines, minus colour codes and anything that names a credential.
+log_command_output() {
+    grep -viE "$CREDENTIAL_PATTERN" "$1" 2>/dev/null |
+        sed -E "s/${ESCAPE_CHARACTER}\[[0-9;]*[A-Za-z]//g" | grep -v '^[[:space:]]*$' | tail -n 40 |
+        while IFS= read -r output_line; do log_line "  | $output_line"; done
+}
+
+retry_later() {
+    log_line "FAILED: $1"
+    log_line "Your MDM tries the uninstall again at its next check-in"
+    exit 1
+}
+
+# Each AgenShield system extension still present (not on its way out), one per line, or "unknown" (list unreadable or
+# with no "N extension(s)" header).
+present_extensions() {
+    local extension_list bundle_id
+    if ! extension_list="$(systemextensionsctl list 2>/dev/null)" ||
+        ! grep -qE '^[[:space:]]*[0-9]+ extension\(s\)' <<<"$extension_list"; then
+        echo "unknown"
+        return
+    fi
+    for bundle_id in com.frontegg.AgenShield.es-extension com.frontegg.AgenShield.network-extension; do
+        if grep -F "$bundle_id (" <<<"$extension_list" | grep -qviE 'terminated|waiting to uninstall|uninstalled'; then
+            echo "$bundle_id"
+        fi
+    done
+}
+
+# Root-owned, not writable by a group or anyone else, no ACL entry that grants writing, and not a link.
+root_controlled() {
+    local checked_path="$1" mode
+    [ -e "$checked_path" ] && [ ! -L "$checked_path" ] || return 1
+    [ "$(stat -f %u "$checked_path" 2>/dev/null)" = "0" ] || return 1
+    mode="$(stat -f %Lp "$checked_path" 2>/dev/null)"
+    [[ "$mode" =~ ^[0-7]+$ ]] && [ $((8#$mode & 8#022)) -eq 0 ] || return 1
+    # shellcheck disable=SC2010 # ls -le is what lists a file's ACL entries
+    ! ls -led "$checked_path" 2>/dev/null |
+        grep -qiE '^[[:space:]]*[0-9]+:.* allow .*(write|append|add_file|add_subdirectory|delete_child)'
+}
+
+# The agenshield command and every directory above it, up to /Library, must be root's: no one else may replace it.
+cli_is_protected() {
+    [ -f "$CLI_PATH" ] && [ -x "$CLI_PATH" ] && root_controlled "$CLI_PATH" &&
+        root_controlled "${CLI_PATH%/*}" && root_controlled "${CLI_PATH%/*/*}" && root_controlled "${CLI_PATH%/*/*/*}"
+}
+
+# The protected agenshield command lists uninstall --unattended (removes AgenShield asking nobody, whatever the profile
+# says); an unprotected one is never run. 0 = it does; 1 = it does not (older) or is absent; 2 = no answer, never older.
+cli_supports_unattended_uninstall() {
+    local help_file supported=2
+    cli_is_protected || return 1
+    help_file="$(mktemp /private/var/tmp/agenshield-mdm-help.XXXXXX)" || return 2
+    if run_with_time_limit "$HELP_TIME_LIMIT_SECONDS" "$CLI_PATH" uninstall --help >"$help_file" 2>/dev/null; then
+        supported=1
+        grep -qE '^[[:space:]]*(-[A-Za-z], )?--unattended([[:space:]]|$)' "$help_file" && supported=0
+    fi
+    rm -f "$help_file"
+    return "$supported"
+}
+
+# Loaded, and answering: the uninstall releases this device in the cloud only through it.
+service_answers() {
+    local status_verdict
+    launchctl print "system/$SERVICE_LABEL" >/dev/null 2>&1 || return 1
+    status_verdict="$("$CLI_PATH" status --json 2>/dev/null </dev/null | plutil -extract verdict raw -o - - 2>/dev/null)"
+    case "$status_verdict" in
+        "" | starting | not-running) return 1 ;;
+    esac
+}
+
+# The home the background service runs for (it need not be the signed-in user's): an absolute path to a real
+# directory, never a link or the root of the disk.
+service_home() {
+    local home_path
+    home_path="$(/usr/libexec/PlistBuddy -c "Print :EnvironmentVariables:AGENSHIELD_USER_HOME" "$SERVICE_PLIST" 2>/dev/null)"
+    case "$home_path" in
+        /?*) [ -d "$home_path" ] && [ ! -L "$home_path" ] && echo "$home_path" ;;
+    esac
+}
+
+run_with_time_limit() {
+    local time_limit_seconds="$1" command_pid waited_tenths=0
+    shift
+    set -m
+    "$@" </dev/null &
+    command_pid=$!
+    set +m
+    while kill -0 "$command_pid" 2>/dev/null; do
+        if [ "$waited_tenths" -ge $((time_limit_seconds * 10)) ]; then
+            kill -TERM -- "-$command_pid" 2>/dev/null
+            sleep 2
+            kill -KILL -- "-$command_pid" 2>/dev/null
+            wait "$command_pid" 2>/dev/null
+            return 124
+        fi
+        sleep 0.1
+        waited_tenths=$((waited_tenths + 1))
+    done
+    wait "$command_pid"
+}
+
+# One field of the unattended uninstall's JSON result, without anything that names a credential.
+result_field() {
+    plutil -extract "$1" raw -o - - <<<"$UNATTENDED_RESULT" 2>/dev/null | grep -viE "$CREDENTIAL_PATTERN"
+}
+
+# The agenshield command releases this device in the cloud, removes AgenShield and verifies it; it starts the
+# background service itself and finds the service's home in its launch configuration. Exit 0: removed. Exit 2: removed,
+# but a profile keeps the system extensions, so they stay switched off, with the app and a root job that deletes it,
+# until the AgenShield profile is removed. Exit 3: refused, nothing changed. Anything else: failed, retried.
+uninstall_unattended() {
+    local result_file output_file cli_exit leftover_index=0 leftover
+    result_file="$(mktemp /private/var/tmp/agenshield-mdm-uninstall.XXXXXX)" || retry_later "could not create a temporary file"
+    output_file="$(mktemp /private/var/tmp/agenshield-mdm-uninstall.XXXXXX)" || retry_later "could not create a temporary file"
+    log_line "Running: agenshield uninstall --unattended --json"
+    run_with_time_limit "$CLI_TIME_LIMIT_SECONDS" env -u AGENSHIELD_USER_HOME "$CLI_PATH" uninstall --unattended --json \
+        >"$result_file" 2>"$output_file"
+    cli_exit=$?
+    log_command_output "$output_file"
+    UNATTENDED_RESULT="$(grep '^[[:space:]]*{' "$result_file" | tail -n 1)"
+    rm -f "$result_file" "$output_file"
+    log_line "agenshield uninstall exited $cli_exit (result: $(result_field result || echo none))"
+    # Settings a shielded target changed that no uninstall restores are reported on every result, success included.
+    while leftover="$(plutil -extract "leftovers.$leftover_index" raw -o - - <<<"$UNATTENDED_RESULT" 2>/dev/null)"; do
+        case "$leftover" in
+            "restore "*) grep -qviE "$CREDENTIAL_PATTERN" <<<"$leftover" && log_line "  to do by hand: $leftover" ;;
+        esac
+        leftover_index=$((leftover_index + 1))
+    done
+    leftover_index=0
+    case "$cli_exit" in
+        0)
+            log_line "AgenShield is removed"
+            exit 0
+            ;;
+        2)
+            log_line "AgenShield is removed; its security extensions are inert and will be removed with the AgenShield profile, and the inactive app with them"
+            exit 0
+            ;;
+        3) retry_later "refused, nothing changed: $(result_field reason || echo "no reason given")" ;;
+        124) retry_later "agenshield uninstall did not finish within ${CLI_TIME_LIMIT_SECONDS}s and was stopped" ;;
+    esac
+    while leftover="$(plutil -extract "leftovers.$leftover_index" raw -o - - <<<"$UNATTENDED_RESULT" 2>/dev/null)"; do
+        grep -qviE "$CREDENTIAL_PATTERN" <<<"$leftover" && log_line "  still present: $leftover"
+        leftover_index=$((leftover_index + 1))
+    done
+    retry_later "agenshield uninstall failed (exit $cli_exit)$(result_field reason | sed 's/^/: /')"
+}
+
+# AgenShield's own upgrade or install is running: the root-owned upgrade lock names its live child, AgenShield's or the
+# installer (the child's start time as the lock recorded it holds it through sleep for a day; an older lock without one
+# counts for UPGRADE_LOCK_MAX_AGE_SECONDS), or the root-owned install marker is due within that bound while an installer
+# runs. Anything else (a stale, planted or linked file, a reused pid, a marker a failed install left) is ignored.
+agenshield_upgrade_running() {
+    local now lock_time lock_json lock_pid recorded_start live_start deadline
+    now="$(date +%s)"
+    if [ -f "$UPGRADE_LOCK" ] && [ ! -L "$UPGRADE_LOCK" ] && [ "$(stat -f %u "$UPGRADE_LOCK" 2>/dev/null)" = "0" ]; then
+        lock_time="$(stat -f %m "$UPGRADE_LOCK" 2>/dev/null)"
+        # The lock is one line of JSON; its fields are read without a JSON tool.
+        lock_json="$(head -c 4096 "$UPGRADE_LOCK" 2>/dev/null)"
+        lock_pid="$(sed -nE 's/.*"pid"[[:space:]]*:[[:space:]]*([0-9]{1,10})([^0-9].*)?$/\1/p' <<<"$lock_json" | head -n 1)"
+        recorded_start="$(sed -nE 's/.*"pidStartedAt"[[:space:]]*:[[:space:]]*([0-9]{10,16})([^0-9].*)?$/\1/p' <<<"$lock_json" | head -n 1)"
+        if [[ "$lock_time" =~ ^[0-9]{1,12}$ && "$lock_pid" =~ ^[1-9][0-9]{0,9}$ ]] && kill -0 "$lock_pid" 2>/dev/null; then
+            case "$(ps -o comm= -p "$lock_pid" 2>/dev/null)" in
+                *agenshield* | */installer | installer)
+                    if [ -z "$recorded_start" ]; then
+                        [ $((now - lock_time)) -lt "$UPGRADE_LOCK_MAX_AGE_SECONDS" ] && return 0
+                    else
+                        live_start="$(LC_ALL=C TZ=UTC0 ps -o lstart= -p "$lock_pid" 2>/dev/null | sed 's/[[:space:]]*$//')"
+                        live_start="$(LC_ALL=C TZ=UTC0 date -j -f '%a %b %e %T %Y' "$live_start" +%s 2>/dev/null)"
+                        [[ "$live_start" =~ ^[0-9]{1,12}$ ]] && [ $((live_start - recorded_start / 1000)) -le 2 ] &&
+                            [ $((recorded_start / 1000 - live_start)) -le 2 ] &&
+                            [ $((now - lock_time)) -lt "$UPGRADE_CHILD_MAX_AGE_SECONDS" ] && return 0
+                    fi
+                    ;;
+            esac
+        fi
+    fi
+    [ -f "$INSTALL_MARKER" ] && [ ! -L "$INSTALL_MARKER" ] && [ "$(stat -f %u "$INSTALL_MARKER" 2>/dev/null)" = "0" ] &&
+        { pgrep -qx installer || pgrep -qx Installer; } || return 1
+    deadline="$(head -c 32 "$INSTALL_MARKER" 2>/dev/null | tr -d '[:space:]')"
+    [[ "$deadline" =~ ^[0-9]{1,12}$ ]] && [ "$deadline" -gt "$now" ] &&
+        [ $((deadline - now)) -le "$UPGRADE_LOCK_MAX_AGE_SECONDS" ]
+}
+
+# Everything the uninstall must have removed that is still here, one per line.
+list_leftovers() {
+    local job_label removed_path plist_path present_extension
+    for job_label in $SYSTEM_LABELS; do
+        launchctl print "system/$job_label" >/dev/null 2>&1 && echo "service $job_label"
+    done
+    for removed_path in "$CLI_PATH" $REMOVED_PATHS "$APP_PATH"; do
+        [ -e "$removed_path" ] && echo "$removed_path"
+    done
+    for plist_path in /Library/LaunchDaemons/com.frontegg.AgenShield.*.plist; do
+        [ -e "$plist_path" ] && echo "$plist_path"
+    done
+    for present_extension in $(present_extensions); do
+        echo "system extension $present_extension"
+    done
+}
+
+if [ "$(id -u)" -ne 0 ]; then
+    retry_later "this script must run as root, the way MDMs run scripts"
+fi
+
+if agenshield_upgrade_running; then
+    retry_later "AgenShield's own upgrade or install is running on this Mac, so nothing was changed"
+fi
+
+echo "$$" >"$UNINSTALL_RUNNING_MARKER"
+trap 'rm -f "$UNINSTALL_RUNNING_MARKER"' EXIT
+
+INSTALLED_VERSION="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$INFO_PLIST" 2>/dev/null)"
+log_line "AgenShield uninstall starting (installed: ${INSTALLED_VERSION:-app not present})"
+
+UNATTENDED_PROBE=0
+cli_supports_unattended_uninstall || UNATTENDED_PROBE=$?
+case "$UNATTENDED_PROBE" in
+    0) uninstall_unattended ;;
+    2) retry_later "the installed agenshield command did not answer, so it is not known how it uninstalls; nothing was changed" ;;
+esac
+
+PRESENT_EXTENSIONS="$(present_extensions)"
+if [ -n "$PRESENT_EXTENSIONS" ]; then
+    retry_later "AgenShield's system extensions are still loaded or could not be read, so nothing was changed. Remove the AgenShield configuration profile from this Mac first (macOS then removes them silently)"
+fi
+
+if ! cli_is_protected; then
+    retry_later "$CLI_PATH is missing, or it or a directory above it is not root's alone, so it was not run and nothing was changed"
+fi
+
+WAITED_SECONDS=0
+until service_answers; do
+    if [ "$WAITED_SECONDS" -ge "$SERVICE_WAIT_SECONDS" ]; then
+        retry_later "AgenShield's background service is not answering, so this device could not be released in the cloud; nothing was changed. AgenShield's watchdog restarts the service"
+    fi
+    sleep 5
+    WAITED_SECONDS=$((WAITED_SECONDS + 5))
+done
+
+CLI_ENVIRONMENT=()
+SERVICE_HOME="$(service_home)"
+[ -z "$SERVICE_HOME" ] || CLI_ENVIRONMENT=("AGENSHIELD_USER_HOME=$SERVICE_HOME")
+
+OUTPUT_FILE="$(mktemp /private/var/tmp/agenshield-mdm-uninstall.XXXXXX)" || retry_later "could not create a temporary file"
+log_line "Running: agenshield uninstall --force --yes"
+run_with_time_limit "$CLI_TIME_LIMIT_SECONDS" env "${CLI_ENVIRONMENT[@]}" "$CLI_PATH" uninstall --force --yes >"$OUTPUT_FILE" 2>&1
+CLI_EXIT=$?
+log_command_output "$OUTPUT_FILE"
+if grep -qiE 'deregistration (FAILED|SKIPPED|DID NOT complete)|revoke (this|the) device' "$OUTPUT_FILE" 2>/dev/null; then
+    log_line "WARNING: this device is still registered in the cloud. Remove it in the Frontegg Portal (Devices) before AgenShield is installed on this Mac again"
+fi
+rm -f "$OUTPUT_FILE"
+log_line "agenshield uninstall exited $CLI_EXIT"
+[ "$CLI_EXIT" != "124" ] || retry_later "agenshield uninstall did not finish within ${CLI_TIME_LIMIT_SECONDS}s and was stopped"
+
+LEFTOVERS="$(list_leftovers)"
+if [ -n "$LEFTOVERS" ]; then
+    log_line "Still present:"
+    while IFS= read -r leftover; do log_line "  - $leftover"; done <<<"$LEFTOVERS"
+    retry_later "the uninstall did not remove everything"
+fi
+
+log_line "AgenShield is removed"
+exit 0
+}
+AGENSHIELD_KIT_UNINSTALL
+
+cat >"$WORK_DIR/06-post-uninstall.sh" <<'AGENSHIELD_KIT_POST_UNINSTALL'
+#!/bin/bash
+{ kit_script_whole=0; trap '[ "$kit_script_whole" = 1 ] || exit 1' EXIT; }
+# AgenShield MDM kit - Post-Uninstall. Confirms nothing of AgenShield is left, system extensions included, or only what a
+# profile keeps switched off until it is removed, and logs what remains. Changes nothing but AgenShield's installer
+# receipts and the kit's own check records. Exit 0 = removed; any other exit = removed, with a warning in the log. Runs
+# in a few seconds.
+
+# One block, read whole before any of it runs: a copy cut short anywhere runs nothing and exits 1.
+{
+kit_script_whole=1
+export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+exec </dev/null
+
+APP_PATH="/Applications/AgenShield.app"
+CLI_PATH="/Library/AgenShield/bin/agenshield"
+SYSTEM_LABELS="com.frontegg.AgenShield.daemon com.frontegg.AgenShield.privilege-helper com.frontegg.AgenShield.watchdog com.frontegg.AgenShield.broker"
+RECEIPTS="com.frontegg.agenshield.core com.frontegg.agenshield.app com.frontegg.agenshield.bootstrap com.frontegg.agenshield"
+CLEANUP_JOB_LABEL="com.frontegg.AgenShield.uninstall-finisher"
+CLEANUP_JOB_PLIST="/Library/LaunchDaemons/$CLEANUP_JOB_LABEL.plist"
+UNINSTALL_PENDING_RECORD="/Library/Preferences/com.frontegg.AgenShield.uninstall-pending.plist"
+PAUSE_FILE="/var/db/com.frontegg.AgenShield/emergency-disable"
+LOG_FILE="/Library/Logs/agenshield-mdm.log"
+# What the Uninstall Check keeps between checks: how long a Workspace ONE hold has lasted, and its last answers.
+KIT_CHECK_RECORDS="/var/db/agenshield-mdm-ws1-unknown.since /var/db/agenshield-mdm-ws1-queued.since /var/run/agenshield-mdm-uninstall-check.last /var/run/agenshield-mdm-uninstall-check-assignment.last"
+STAGE="post-uninstall"
+
+log_line() {
+    local stamped_line
+    stamped_line="$(date -u +%Y-%m-%dT%H:%M:%SZ) [$STAGE] $*"
+    echo "$stamped_line"
+    { echo "$stamped_line" >>"$LOG_FILE"; } 2>/dev/null
+}
+
+# Prints one AgenShield system extension's state: enabled, waiting-for-user, disabled or another live state while a row of
+# it is not on its way out; pending-removal when every row is; absent when there is none; unknown when the list cannot be
+# read or has no "N extension(s)" header.
+extension_state() {
+    local extension_list live_rows live_state
+    if ! extension_list="$(systemextensionsctl list 2>/dev/null)" ||
+        ! grep -qE '^[[:space:]]*[0-9]+ extension\(s\)' <<<"$extension_list"; then
+        echo "unknown"
+        return
+    fi
+    if ! grep -qF "$1 (" <<<"$extension_list"; then
+        echo "absent"
+        return
+    fi
+    live_rows="$(grep -F "$1 (" <<<"$extension_list" | grep -viE 'terminated|waiting to uninstall|uninstalled')"
+    if [ -z "$live_rows" ]; then
+        echo "pending-removal"
+    elif grep -q '\[activated enabled\]' <<<"$live_rows"; then
+        echo "enabled"
+    elif grep -q '\[activated waiting for user\]' <<<"$live_rows"; then
+        echo "waiting-for-user"
+    elif grep -q '\[activated disabled\]' <<<"$live_rows"; then
+        echo "disabled"
+    else
+        live_state="$(sed -nE '1s/.*\[([^]]*)\][[:space:]]*$/\1/p' <<<"$live_rows" | tr ' ' '-')"
+        echo "${live_state:-present}"
+    fi
+}
+
+# The unattended uninstall's resting state while a profile keeps AgenShield's system extensions: nothing left but the
+# inactive app, switched off by AgenShield's root-owned pause file, and the root cleanup job that deletes them once
+# macOS drops the extensions (the AgenShield profile's removal), every piece of it there: the app's executable, the
+# pending record (with the cleanup recorded complete), the job's plist (it must survive a restart), the loaded job, and
+# its program, the root-owned agenshield command, kept for it until it has finished.
+inert_state_holds() {
+    local job_label plist_path
+    [ -f "$CLI_PATH" ] && [ ! -L "$CLI_PATH" ] && [ "$(stat -f %u "$CLI_PATH" 2>/dev/null)" = "0" ] || return 1
+    [ ! -e /opt/agenshield ] || return 1
+    [ -x "$APP_PATH/Contents/MacOS/AgenShield" ] && [ -f "$UNINSTALL_PENDING_RECORD" ] && [ -f "$CLEANUP_JOB_PLIST" ] || return 1
+    # The uninstall records its cleanup complete last, after every removal: without it the run stopped part way.
+    [ "$(plutil -extract CleanupComplete raw -o - "$UNINSTALL_PENDING_RECORD" 2>/dev/null)" = "true" ] || return 1
+    for job_label in $SYSTEM_LABELS; do
+        ! launchctl print "system/$job_label" >/dev/null 2>&1 || return 1
+    done
+    for plist_path in /Library/LaunchDaemons/com.frontegg.AgenShield.*.plist; do
+        [ ! -e "$plist_path" ] || [ "$plist_path" = "$CLEANUP_JOB_PLIST" ] || return 1
+    done
+    launchctl print "system/$CLEANUP_JOB_LABEL" >/dev/null 2>&1 &&
+        [ -f "$PAUSE_FILE" ] && [ ! -L "$PAUSE_FILE" ] &&
+        [ "$(stat -f %u "$PAUSE_FILE" 2>/dev/null)" = "0" ]
+}
+
+log_line "AgenShield post-uninstall starting"
+
+RUNNING_JOBS=""
+for job_label in $SYSTEM_LABELS; do
+    if launchctl print "system/$job_label" >/dev/null 2>&1; then
+        RUNNING_JOBS="$RUNNING_JOBS $job_label"
+    fi
+done
+
+for receipt_id in $RECEIPTS; do
+    pkgutil --forget "$receipt_id" >/dev/null 2>&1
+done
+REMAINING_RECEIPTS="$(pkgutil --pkgs 2>/dev/null | grep -c '^com\.frontegg\.agenshield')"
+for record_path in $KIT_CHECK_RECORDS; do
+    rm -f "$record_path" 2>/dev/null
+done
+
+ES_STATE="$(extension_state com.frontegg.AgenShield.es-extension)"
+NE_STATE="$(extension_state com.frontegg.AgenShield.network-extension)"
+log_line "System extensions: endpoint security $ES_STATE, network $NE_STATE"
+log_line "Installer receipts left: $REMAINING_RECEIPTS"
+
+if [ -n "$RUNNING_JOBS" ]; then
+    log_line "FAILED: AgenShield services are still loaded:$RUNNING_JOBS"
+    exit 1
+fi
+
+if inert_state_holds; then
+    log_line "AgenShield is removed; its security extensions stay inert until the AgenShield profile is removed, and then the inactive app is deleted"
+    exit 0
+fi
+
+if [ -e "$CLI_PATH" ]; then
+    log_line "FAILED: the agenshield command is still installed at $CLI_PATH"
+    exit 1
+fi
+
+if [ -e "$APP_PATH" ]; then
+    log_line "FAILED: $APP_PATH is still present"
+    exit 1
+fi
+
+for extension_state_value in "$ES_STATE" "$NE_STATE"; do
+    case "$extension_state_value" in
+        absent | pending-removal) ;;
+        *)
+            log_line "FAILED: an AgenShield system extension is still loaded or its state could not be read ($extension_state_value)"
+            exit 1
+            ;;
+    esac
+done
+
+if [ "$ES_STATE" = "pending-removal" ] || [ "$NE_STATE" = "pending-removal" ]; then
+    log_line "AgenShield is removed; macOS deletes the switched-off extension files at the next restart"
+fi
+log_line "AgenShield is removed"
+exit 0
+}
+AGENSHIELD_KIT_POST_UNINSTALL
+
+/bin/bash "$WORK_DIR/05-uninstall.sh"
+UNINSTALL_EXIT=$?
+[ "$UNINSTALL_EXIT" -eq 0 ] || exit "$UNINSTALL_EXIT"
+/bin/bash "$WORK_DIR/06-post-uninstall.sh"
+}
+```
+
+  </Tab>
+</Tabs>
+
+## Remove AgenShield
+
+Remove AgenShield through your MDM. If the Mac is still assigned the app, your
+MDM installs it again at its next check-in.
+
+<Tabs sync={false}>
+  <Tab title="Later than 2026.11.2">
+    Do both, in either order. The order below is the one the Frontegg Portal
+    shows under **Uninstall AgenShield from these Macs** in the campaign's MDM
+    guide:
+
+    1. **Stop the install and run the uninstall.** Take the Mac out of the app's
+       assignment. Your MDM then runs the uninstall script, or you run
+       [remove](#remove) as a root script. Your MDM's page shows how.
+    2. **Remove both profiles.** On a Mac with an older AgenShield profile,
+       remove that profile. macOS removes the security extension and the
+       network extension, asking nobody anything.
+
+    If the profiles are still there when the app goes, the removal reports
+    success while the extensions and the app stay on the Mac, switched off.
+    They go when the profiles go.
+
+  </Tab>
+  <Tab title="2026.11.2 or earlier">
+    Do it in this order:
+
+    1. **Remove the AgenShield profiles.** macOS switches both extensions off
+       and removes them, asking nobody anything.
+    2. **Stop the install and run the uninstall.** The pre-uninstall and
+       uninstall scripts wait until the extensions are gone, so an early run
+       simply happens again later.
+
+    <Warning>
+      With these versions, removing the profiles can make macOS ask the
+      signed-in user to approve AgenShield again. Update AgenShield first if you
+      can.
+    </Warning>
+
+  </Tab>
+</Tabs>
+
+## Verify
+
+On a Mac after an install:
+
+```bash
+sudo tail -n 20 /Library/Logs/agenshield-mdm.log                     # the scripts' decisions
+sudo profiles show -type configuration | grep -i agenshield          # both profiles are installed
+systemextensionsctl list | grep frontegg | grep "activated enabled"  # both extensions, after the first sign-in
+agenshield status                                                    # running and enrolled
+```
+
+The Mac also appears under **Devices** in the
+[Frontegg Portal](https://portal.frontegg.com) within a few minutes. None of
+the scripts waits for the profile's optional email: to check it, see
+[Sign people in from the profile](../../../deployment/mdm/macos/user-identity.mdx#check-a-mac).
+
+After a removal, `agenshield status` reports `command not found`, and the Mac
+is gone from **Devices**.
+
+## Troubleshooting
+
+Start with the log. Each line names the script that wrote it and the reason:
+
+```bash
+sudo cat /Library/Logs/agenshield-mdm.log
+```
+
+Macs that ran these scripts before they were shared by every MDM log to
+`/Library/Logs/agenshield-workspace-one.log` instead.
+
+<AccordionGroup>
+  <Accordion title="The install is skipped at every check-in">
+    **Why:** the pre-install script is waiting for the AgenShield profiles. The
+    log says `no configuration profile approves both of AgenShield's system extensions yet`
+    (no permissions profile), or names the missing all-in-one profile (no
+    profile carries the token).
+
+    **Fix:** assign both profiles to the same Macs. A line that names the
+    all-in-one profile asks for the **enrollment profile**: never push the
+    all-in-one profile next to the permissions profile (see
+    [When the log names the all-in-one profile](#when-the-log-names-the-all-in-one-profile)).
+    The install runs at the next check-in.
+
+  </Accordion>
+  <Accordion title="AgenShield is installed again at every check-in">
+    **Why:** the install check uses the wrong `MODE` for your MDM, or your MDM
+    compares the exact version and AgenShield has updated itself.
+
+    **Fix:** set `MODE` to the value your MDM's page gives, and let your MDM
+    accept any version.
+
+  </Accordion>
+  <Accordion title="AgenShield is removed and installed again, over and over">
+    **Why:** your MDM removes one AgenShield app while another one, or the same
+    app through a group the Mac keeps leaving, installs it again.
+
+    **Fix:** keep one AgenShield app in your MDM and a stable assignment group.
+    See [AgenShield is removed and reinstalled](../../../troubleshoot/mdm-removes-and-reinstalls-agenshield.mdx).
+
+  </Accordion>
+  <Accordion title="Installed with a warning, and the Mac is not in the Frontegg Portal">
+    **Why:** your organization refused the enrollment, or AgenShield did not
+    answer in time.
+
+    **Fix:** read the reason in the log. A refused enrollment names the reason,
+    such as a revoked campaign. See
+    [Install succeeds but the device never enrolls](../../../troubleshoot/install-succeeds-but-device-never-enrolls.mdx).
+
+  </Accordion>
+  <Accordion title="Installed with a warning: the background service is not loaded">
+    **Why:** another script on the Mac reloaded or edited AgenShield's launch
+    settings.
+
+    **Fix:** remove scripts that stop, reload or edit AgenShield from your MDM.
+    AgenShield loads its service again within a few minutes. See
+    [Service missing after a managed install](../../../troubleshoot/service-not-running-after-managed-install.mdx).
+
+  </Accordion>
+  <Accordion title="The removal fails and AgenShield stays installed">
+    **Why:** the Mac could not be removed from your device list, usually because
+    it was offline. AgenShield is removed only after that succeeds, so the Mac
+    never stays registered without the app.
+
+    **Fix:** check the Mac's network. Your MDM tries again at its next check-in.
+
+  </Accordion>
+  <Accordion title="The removal fails: refused, nothing changed">
+    **Why:** AgenShield's uninstall found a reason to change nothing, named on
+    that line of the log.
+
+    **Fix:** fix what the reason names. Your MDM tries again at its next
+    check-in.
+
+  </Accordion>
+  <Accordion title="The removal finished, but AgenShield.app is still there">
+    **Why:** the AgenShield profiles are still installed, so the switched-off
+    extensions and the app wait for them.
+
+    **Fix:** remove the AgenShield profiles. macOS removes the extensions, and
+    the app goes with them.
+
+  </Accordion>
+  <Accordion title="macOS asked for a password during a removal">
+    **Why:** something other than the uninstall script removed AgenShield, or
+    AgenShield `2026.11.2` or earlier was removed while the profiles were
+    installed.
+
+    **Fix:** remove AgenShield only with the uninstall script. With an earlier
+    version, remove the profiles first.
+
+  </Accordion>
+</AccordionGroup>
+
+If none of these match, [collect diagnostics](../../../troubleshoot/collecting-diagnostics.mdx).
+The bundle includes the scripts' log.
+
+## Next
+
+<Columns cols={2}>
+  <Card title="Your MDM's setup" icon="list-ordered" href="../../../deployment/mdm/macos/overview.mdx#choose-your-mdm">
+    The exact fields and steps for each MDM.
+  </Card>
+  <Card title="The AgenShield profiles" icon="file-badge" href="../../../deployment/mdm/macos/profile.mdx">
+    What each payload in the profiles approves.
+  </Card>
+</Columns>

@@ -42,29 +42,30 @@ often `/var/root` — you have this problem.
 AgenShield keeps per-user state in the signed-in user's home. Before release
 **2026.9**, the install command worked that directory out from the environment it
 happened to inherit. Run by a person in their own Terminal, that was right. Run by
-an MDM script runner — JumpCloud Commands, a Kandji custom script, a Mosyle custom
-command, a Jamf policy script, or over SSH — the environment belongs to `root`, so
+an MDM script runner (such as an Intune shell script or a JumpCloud command) or
+over SSH, the environment belongs to `root`, so
 the enrollment details were staged into `root`'s home and the installer looked for
 them in the signed-in user's. Nothing matched, and nothing said so: the install
 reported success.
 
 Two other causes produce the same symptom:
 
-| Also check                    | What it looks like                                                                                                                               |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **The profile never arrived** | Package-only MDM deployments take their enrollment details from the configuration profile. If it did not land, there was nothing to enroll with. |
-| **The campaign was revoked**  | A revoked campaign refuses new enrollments. Already-enrolled devices are unaffected, which is why only new machines show the symptom.            |
+| Also check                    | What it looks like                                                                                                                            |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| **The profile never arrived** | Package-only MDM deployments take their enrollment details from the enrollment profile. If it did not land, there was nothing to enroll with. |
+| **The campaign was revoked**  | A revoked campaign refuses new enrollments. Already-enrolled devices are unaffected, which is why only new machines show the symptom.         |
 
 ## Fix it
 
 <Steps>
   <Step title="Upgrade to 2026.9 or later">
     Releases from 2026.9 resolve the signed-in user themselves, so an install run
-    as `root` with nobody at a terminal enrolls correctly with no wrapper. They
-    also **fail loudly** — the install script exits non-zero — when a device does
-    not finish enrolling, so a green result in your MDM means the device is really
-    on your fleet. Use the install script from your campaign's MDM guide in the
-    Frontegg Portal:
+    as `root` with nobody at a terminal enrolls correctly with no wrapper. The
+    install script exits non-zero when the install fails or your organization
+    **refuses** the enrollment. It exits `0` while an enrollment is still
+    pending, so a green result means installed: confirm the Mac under
+    **Devices** or with `agenshield status`. Use the install script from your
+    campaign's MDM guide in the Frontegg Portal:
 
     ```bash
     #!/bin/bash
@@ -110,7 +111,15 @@ printf '%s\n' "$script" | bash
 On a freshly imaged Mac sitting at the login window there is no account to install
 for yet. That device still enrolls, and its extensions activate at the first
 login — the same as a package deployment. That is expected, not this problem. See
-[MDM enrollment](../deployment/mdm/overview.mdx#how-a-device-joins-your-fleet).
+[How a device joins your fleet](../deployment/mdm/macos/overview.mdx#how-a-device-joins-your-fleet).
+
+## The profile names a user, but the Mac never signs in as them
+
+That is a different problem: the email is optional and never holds enrollment
+back. A Mac whose profile email is missing or unfilled still enrolls and
+appears under **Devices**, and its people sign in from the AgenShield app. If
+the Mac is enrolled and only the user is missing, see
+[The profile's email is not used](../troubleshoot/mdm-user-email-not-resolved.mdx).
 
 ## Enrollment is waiting on the management profile
 
@@ -126,8 +135,9 @@ profile does not repair itself.
 
 Ask IT to do one of these:
 
-- **Re-push the management profile.** Reinstall the AgenShield configuration
-  profile from your MDM. On Windows, re-apply the configuration profile or Group
+- **Re-push the management profile.** Reinstall the AgenShield enrollment
+  profile (or, on an older deployment, its one AgenShield profile) from your
+  MDM. On Windows, re-apply the configuration profile or Group
   Policy that sets `HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Frontegg\AgenShield`
   for this computer.
 - **Re-run the AgenShield installer** with your campaign's install command or
@@ -190,7 +200,7 @@ Confirm a **Registration** entry and the expected device in the Frontegg Portal,
 then confirm the device received your organization's policy and has no outstanding
 protection required action. Installation, registration, and active protection
 are separate results. Exact settings and deployment choices are in
-[Windows MDM deployment](../deployment/mdm/windows.mdx).
+[Windows MDM deployment](../deployment/mdm/windows/overview.mdx).
 
 ## Escalate
 
@@ -207,10 +217,10 @@ raw enrollment token into a ticket — reference the campaign by name instead.
 ## Related
 
 <Columns cols={2}>
-  <Card title="MDM enrollment" icon="building-2" href="../deployment/mdm/overview.mdx">
+  <Card title="MDM enrollment" icon="building-2" href="../deployment/mdm/macos/overview.mdx">
     What the profile delivers and how to verify a device landed.
   </Card>
-  <Card title="Other MDMs" icon="boxes" href="../deployment/mdm/other.mdx">
+  <Card title="Other MDMs" icon="boxes" href="../deployment/mdm/macos/other-mdms.mdx">
     Script-runner deployment, and the options for unattended installs.
   </Card>
 </Columns>

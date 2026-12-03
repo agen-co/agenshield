@@ -98,6 +98,10 @@ your organization.
 Once it finishes, the message clears on its own and the dashboard returns to its
 normal view.
 
+If your organization deploys AgenShield through an MDM, a configuration profile
+for a campaign created after the removal can also bring the Mac back; see
+[A Removed Mac Does Not Come Back After a New Campaign](../troubleshoot/removed-mac-ignores-new-campaign.mdx).
+
 <Note>
   If your organization uses a different AgenShield server than the default,
   choose **Use a different server** on the dashboard and enter it alongside the
@@ -106,8 +110,11 @@ normal view.
 
 ## If it does not clear
 
-- **"Re-enrollment failed"** — the token is most likely expired or already used.
-  Ask your administrator for a fresh one.
+- **"Re-enrollment failed"** — your organization refused the token. Enrollment
+  tokens do not expire, so the usual reasons are that its campaign was revoked
+  or no longer exists, the token belongs to another organization, or it was
+  mistyped. Ask your administrator for a token from an active campaign of your
+  organization.
 - **The message returns after a short time** — the device may have been removed
   again, or removed from a different organization than the token belongs to.
   Check with your administrator which organization the token was issued for.
@@ -116,7 +123,8 @@ normal view.
 
 ## When to escalate
 
-Contact support if a valid, freshly issued token is rejected, or if protection
+Contact support if a token from an active campaign of your organization is
+rejected, or if protection
 does not come back within a few minutes of a successful re-enrollment. Use
 **Download diagnostics (.zip)** — it is available on this screen for exactly this
 reason — and include the file.

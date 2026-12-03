@@ -1,0 +1,272 @@
+---
+title: "Deploy AgenShield to Macs with an MDM"
+sidebarTitle: Overview
+icon: building-2
+description: "How AgenShield reaches a managed Mac fleet: a permissions profile that approves it, an enrollment profile that enrolls it, one installer that puts it on the Mac, optional scripts that let your MDM check and remove it, and optionally each Mac's user from the enrollment profile. The seven MDM choices in the Frontegg Portal, and no prompts or manual steps on any Mac."
+---
+
+<img
+  src="../../../images/page-heroes/deployment-mdm-overview.png"
+  alt="MDM deployment cover: one profile, one installer."
+  noZoom
+/>
+
+Deploying AgenShield to a managed Mac fleet takes **two profiles and one
+installer**. The permissions profile grants the macOS approvals nobody should
+have to click through. The enrollment profile tells AgenShield which fleet it
+belongs to. The installer puts AgenShield on the Mac. Optional scripts let your
+MDM check, confirm and remove it.
+
+This page explains how the pieces fit. Your MDM's page has the clicks.
+
+For Windows, see [Windows MDM deployment](../../../deployment/mdm/windows/overview.mdx).
+
+## Before you start
+
+| You need                                     | Notes                                                                                                                  |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| macOS 14 or later, Apple silicon             | There is no Intel build. Scope the profiles and installer to Macs that meet this: no older Mac can ever run AgenShield |
+| Macs enrolled in your MDM                    | User-approved MDM enrollment or Automated Device Enrollment. The approvals require it                                  |
+| An [install campaign](../../../deployment/campaigns.mdx) | Two minutes to create. It produces everything you push                                                                 |
+| Network access to your AgenShield address    | Every Mac enrolls and receives your policy there. The full package installs without downloading anything else          |
+
+## What you set up
+
+<Columns cols={3}>
+  <Card title="The two profiles" icon="file-badge" href="../../../deployment/mdm/macos/profile.mdx">
+    The permissions profile: the approvals only an MDM can grant. The
+    enrollment profile: the campaign's settings, its token and, optionally,
+    each Mac's user.
+  </Card>
+  <Card title="The installer" icon="download" href="../../../deployment/mdm/macos/choose-a-route.mdx">
+    The install command, the signed package, or the bootstrap package. Which
+    one depends on what your MDM can run.
+  </Card>
+  <Card title="The lifecycle scripts" icon="file-code" href="../../../deployment/mdm/macos/lifecycle-scripts.mdx">
+    Optional, with the package: tell your MDM when a Mac needs AgenShield, hold
+    the install until it is silent, and remove it again.
+  </Card>
+</Columns>
+
+### Where the enrollment token comes from
+
+The enrollment profile carries the enrollment token on every route. Push the
+two profiles and one installer:
+
+| Installer                                 | The token comes from                                                                                                                                                                                                                                |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The full package or the bootstrap package | The enrollment profile. The package carries none                                                                                                                                                                                                    |
+| The install command                       | The enrollment profile, and the command carries it too. Run by your MDM, the profile's token enrolls the Mac; run by a person, the command's. See [Which campaign the Mac joins](../../../deployment/mdm/macos/choose-a-route.mdx#which-campaign-the-mac-joins) |
+
+Either way the token sits in the Mac's managed preferences, which every local
+user can read, so share the enrollment profile only with your MDM
+administrators.
+
+Macs that already run an older profile keep working: the all-in-one profile
+(`agenshield.mobileconfig`) carries the token itself, and the token-free
+profile (`deployment.mobileconfig`) takes it from the install command. The
+Intune [connected integration](../../../deployment/mdm/intune-integration.mdx) still pushes
+the all-in-one profile with the package for you. Never push the two profiles
+next to either older profile. See
+[The two profiles](../../../deployment/mdm/macos/profile.mdx#the-two-profiles).
+
+## Choose your MDM
+
+The campaign's MDM guide offers seven choices: **Jamf Pro**, **Jamf Now**,
+**Intune**, **Workspace ONE**, **JumpCloud**, **Mosyle** and **Other**. Only
+Intune has a connected integration; for every other MDM you upload the
+campaign's files yourself, and its page has the clicks.
+
+<Columns cols={2}>
+  <Card title="Microsoft Intune" icon="plug" href="../../../deployment/mdm/macos/intune.mdx">
+    The package as a macOS app, with the lifecycle scripts. Or let AgenShield
+    push campaigns for you with the
+    [connected integration](../../../deployment/mdm/intune-integration.mdx).
+  </Card>
+  <Card title="Jamf" icon="server-cog" href="../../../deployment/mdm/macos/jamf.mdx">
+    Jamf Pro: the package in a policy, with the lifecycle scripts. Jamf Now: a
+    Blueprint with the profile and the package.
+  </Card>
+  <Card title="Omnissa Workspace ONE UEM" icon="package-check" href="../../../deployment/mdm/macos/workspace-one.mdx">
+    The package as an internal app, with all seven lifecycle scripts.
+  </Card>
+  <Card title="JumpCloud" icon="terminal" href="../../../deployment/mdm/macos/jumpcloud.mdx">
+    The install command as a command, and a command to remove AgenShield.
+  </Card>
+  <Card title="Mosyle" icon="square-terminal" href="../../../deployment/mdm/macos/mosyle.mdx">
+    The install command as a Custom Command, or the package.
+  </Card>
+  <Card title="Any other MDM" icon="boxes" href="../../../deployment/mdm/macos/other-mdms.mdx">
+    Three questions decide which route your MDM takes, and whether it can sign
+    people in.
+  </Card>
+</Columns>
+
+## Optional: sign people in from the profile
+
+The enrollment profile can name each Mac's user with your MDM's own variable,
+so nobody has to sign in to AgenShield. The enrollment profile downloaded for
+Jamf Pro, Microsoft Intune or Workspace ONE already carries the variable; for
+the others it carries none, and people sign in from the AgenShield app as
+usual. What each MDM needs,
+and what the Mac does with the email, is on
+[Sign people in from the profile](../../../deployment/mdm/macos/user-identity.mdx).
+
+## Push the profiles first
+
+Assign both profiles, then the installer. With the permissions profile on the
+Mac before AgenShield arrives, macOS approves AgenShield's extensions silently
+at the first sign-in.
+
+If the installer lands first, the Mac still enrolls and AgenShield waits for the
+permissions profile. A signed-in user may see a **System Extension Blocked**
+notice once, and the network extension waits for the profile. The
+[pre-install script](../../../deployment/mdm/macos/lifecycle-scripts.mdx#pre-install) holds
+the package back until both profiles are there, so with the package route the
+order takes care of itself.
+
+A Mac that already had AgenShield before the permissions profile arrived is
+reconciled automatically too: the profile's network filter entry takes over, and AgenShield
+removes the entry it created at install, silently, wherever that is supported.
+Where it is not, the device's dashboard says so rather than retrying;
+[Duplicate filter entries](../../../troubleshoot/duplicate-filter-entries.mdx) covers both.
+
+## How a device joins your fleet
+
+Every failure mode is a break in this chain:
+
+1. Your **campaign** mints an enrollment token.
+2. The **enrollment profile** hands it to the Mac. The install command carries
+   it too.
+3. AgenShield registers with your organization and generates a keypair **on the
+   Mac**. That keypair, not the token, is the Mac's lasting identity.
+4. The **permissions profile** pre-approves the extensions, so they activate
+   with no prompt at the first sign-in.
+
+A leaked token therefore cannot impersonate an enrolled Mac: it authorizes
+joining and nothing else. Treat it as a secret all the same. It is a **bearer
+credential that does not expire**, and anyone holding it can enroll a machine
+into your fleet. Scope it to the Macs you deploy to, and replace the campaign if
+it leaks. See
+[Is the token a credential?](../../../deployment/campaigns.mdx#is-the-token-a-credential)
+
+A profile never moves an enrolled Mac to another organization's service; that
+takes an uninstall. Within your organization:
+
+- A Mac the profile enrolled follows the profile's token: push an enrollment
+  profile with another campaign's token and the Mac moves to that campaign in
+  place, keeping its user and name. If that fails, nothing changes and the Mac
+  tries again.
+- A Mac enrolled with an explicit token (the install command's own token, or
+  `agenshield setup --token`) keeps the campaign
+  that token chose. A profile of your organization still sets its trusted root.
+  It takes the profile's user from the enrollment profile or an all-in-one
+  profile of any campaign of your organization, and from the token-free profile
+  only when that profile names exactly the campaign the Mac was enrolled into.
+  See
+  [Macs enrolled with an explicit token](../../../deployment/mdm/macos/user-identity.mdx#macs-enrolled-with-an-explicit-token).
+- A Mac enrolled by an AgenShield version that did not yet record its enrollment
+  token keeps its enrollment.
+
+A Mac you **removed** in the Frontegg Portal never follows the profile it had
+when you removed it, so a removal sticks. From the first release after
+`2026.11.1`, it follows a profile only to a campaign of your organization
+**created after** the removal, and only through a profile that carries the
+token: the enrollment profile or the all-in-one profile. See
+[A removed Mac does not come back after a new campaign](../../../troubleshoot/removed-mac-ignores-new-campaign.mdx).
+
+## When to upload a profile again
+
+The permissions profile is set-and-forget: it carries no token, address or
+certificate. The enrollment profile names its campaign and carries that
+campaign's token and settings. Upload the enrollment profile again when:
+
+- you rotate to a new campaign;
+- the campaign's **Silent install** setting or its network inspection root
+  certificate changes;
+- you start signing people in from the profile, or move to another MDM.
+
+Updating the enrollment profile leaves the permissions profile, and
+AgenShield's extensions, untouched. Upload the permissions profile again only
+when an AgenShield release adds a payload to it.
+
+The details, and how each MDM treats an update, are on
+[Upload it again when](../../../deployment/mdm/macos/profile.mdx#upload-it-again-when).
+
+## When protection starts
+
+Getting a Mac protected takes six separate results. Each one is reported on its
+own, and none implies the next:
+
+| Result                        | What it means                                                                                   | Where you see it                                                             |
+| ----------------------------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| **Installed**                 | Your MDM put AgenShield on the Mac                                                              | Your MDM's install result; `agenshield status` answers                       |
+| **Registered**                | AgenShield enrolled with your organization with the token and made its own keypair              | **Devices** in the Frontegg Portal; a **Registration** event on the campaign |
+| **Assigned email** (optional) | The profile's email names the Mac's user                                                        | The `User` line of `agenshield status` ends in `(from MDM)`                  |
+| **Activated**                 | macOS activated the security extension and the network extension, at the first sign-in to macOS | `systemextensionsctl list`                                                   |
+| **Policy received**           | Your organization's policy reached the Mac                                                      | The device page shows when the Mac last received policy                      |
+| **Protected**                 | Activated and holding your policy, so AgenShield enforces it                                    | `agenshield status`, and the device page                                     |
+
+A green install is not a registration. An assigned email activates nothing and
+delivers no policy, and a missing or unfilled email holds none of the others
+back.
+
+<Warning>
+  Extension activation needs a real sign-in session: macOS ignores activation
+  requests from background contexts. A freshly imaged Mac with nobody signed in
+  **enrolls and starts syncing immediately**; the security extensions activate
+  at **the first sign-in**. That is expected, not a failure, and it is true of
+  every deployment method.
+</Warning>
+
+Enforcement then begins once the Mac has received your organization's policy,
+usually seconds after it first syncs. Until a policy arrives, a governed agent
+is **observed, not blocked**, so a Mac that has not heard from the Frontegg
+Portal yet never invents rules of its own.
+
+<Info>
+  **Confirming it is enforcing, not just enrolled.** The device page shows when
+  the Mac last received policy. A device that shows as connected but has never
+  received policy is activated and reporting; it is not blocking anything yet.
+</Info>
+
+## Verify a device
+
+On a target Mac:
+
+```bash
+sudo profiles show -type configuration | grep -i agenshield          # both profiles are installed
+systemextensionsctl list | grep frontegg | grep "activated enabled"  # both extensions, after the first sign-in
+agenshield status                                                    # running and enrolled
+```
+
+The Mac appears under **Devices** in the
+[Frontegg Portal](https://portal.frontegg.com) within a few minutes, and the
+campaign's events timeline gains a **Registration** entry. For what a fully
+healthy Mac looks like, the [Quickstart's status output](../../../getting-started/quickstart.md)
+is the reference.
+
+## Troubleshooting
+
+| Symptom                                                                 | Cause and fix                                                                                                                                                                                                                                                                                                 |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Profile install fails: "must originate from a user-approved MDM server" | The profile was opened by hand or pushed outside MDM. These payloads only install through MDM.                                                                                                                                                                                                                |
+| Profile is assigned but never installs                                  | See [Profile fails to install](../../../troubleshoot/mdm-profile-fails-to-install.mdx). A profile installs atomically: one rejected payload discards all of them.                                                                                                                                                         |
+| Profile fails on some Macs, installs on others                          | The failing Macs are not enrolled with user approval, or run a macOS older than 14. Check `profiles status -type enrollment` and `sw_vers`.                                                                                                                                                                   |
+| Extensions stuck "waiting for user approval" after sign-in              | The permissions profile is missing, or pushed on the **user** channel. Confirm with `sudo profiles show -type configuration`, then push it again on the device channel.                                                                                                                                       |
+| Device enrolled but nothing is ever blocked                             | The Full Disk Access payload is missing: the profile is not the campaign's. Push the campaign's permissions profile.                                                                                                                                                                                          |
+| Installer reports success but no device appears                         | A green result means installed, not enrolled. Run `agenshield status`; see [Install succeeds but the device never enrolls](../../../troubleshoot/install-succeeds-but-device-never-enrolls.mdx).                                                                                                                          |
+| `systemextensionsctl list` is empty right after deployment              | Expected before anyone signs in: activation happens at the first sign-in. Confirm the Mac landed with `agenshield status` and the Frontegg Portal instead.                                                                                                                                                    |
+| AgenShield asks people to sign in although the profile names its user   | The email was not filled in for that Mac, or a sign-in or an explicit enrollment takes precedence. Enrollment and protection are unaffected. See [The profile's email is not used](../../../troubleshoot/mdm-user-email-not-resolved.mdx).                                                                                |
+| Pushed the two profiles next to an all-in-one or token-free profile     | Remove **every** AgenShield profile from the Mac, then assign the two profiles. Removing only one of two copies also removes the extension approval the other carries. See [Extensions ask for approval although the profile is installed](../../../troubleshoot/extensions-ask-for-approval-with-profile-installed.mdx). |
+
+## Next
+
+<Columns cols={2}>
+  <Card title="Choose how to install" icon="route" href="../../../deployment/mdm/macos/choose-a-route.mdx">
+    The install command, the package or the bootstrap package.
+  </Card>
+  <Card title="Enrolled devices" icon="laptop" href="../../../deployment/devices.mdx">
+    Reading fleet health once devices land, and how to offboard cleanly.
+  </Card>
+</Columns>

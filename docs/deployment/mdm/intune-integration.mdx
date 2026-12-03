@@ -1,0 +1,357 @@
+---
+title: "Intune connected integration"
+sidebarTitle: Intune connected integration
+icon: plug
+description: Connect Microsoft Intune to AgenShield and deploy campaigns to supported macOS and Windows device groups, with platform-specific installation, enrollment, rollout checks, and offboarding.
+---
+
+<img
+  src="../../images/page-heroes/deployment-mdm-intune.png"
+  alt="Microsoft Intune cover — a firm handshake from tenant to device group."
+  noZoom
+/>
+
+Intune is the MDM AgenShield connects to directly. Connect your Microsoft
+Entra tenant once and deploy campaigns from the Frontegg Portal. macOS and
+Windows use different installation and configuration objects; see
+[Intune for Windows](../../deployment/mdm/windows/intune.mdx) for Windows prerequisites
+and manual setup.
+
+<Columns cols={2}>
+  <Card title="Connected (recommended)" icon="plug">
+    Register one Entra app. AgenShield creates the group, the profile, the installer app, and the offboarding script for you — and can repair them if they drift.
+  </Card>
+  <Card title="Manual upload" icon="download">
+    Download the campaign's profiles and package and push them yourself: [Intune for macOS](../../deployment/mdm/macos/intune.mdx) or [Intune for Windows](../../deployment/mdm/windows/intune.mdx#manual-windows-setup). Fully supported, no tenant connection.
+  </Card>
+</Columns>
+
+## Connected integration
+
+You do four things once — register an app, hand over two IDs, upload a
+certificate, grant permissions — and from then on every campaign deploys with
+one click from the Frontegg Portal.
+
+## What AgenShield does on your behalf
+
+Once connected, pushing a campaign creates and maintains these objects in your
+tenant:
+
+| Object                        | Purpose                                                                                                                          |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| **Entra security group**      | One per campaign; membership targets deployment                                                                                  |
+| **Configuration profiles**    | macOS approvals and enrollment; shared Windows policy definitions plus a separate enrollment policy per campaign where available |
+| **Installer apps**            | A shared installer app per platform and connection, assigned to campaign groups                                                  |
+| **Uninstall scripts + group** | Shared offboarding objects for the supported platforms                                                                           |
+
+Your side of the deal is one thing: **put devices or users in the group** —
+always with **Assign members** in the Frontegg Portal, including when you bring
+back a device you offboarded earlier. Adding members there first takes each one
+out of the `AgenShield — Uninstall` offboarding group and refuses one that
+already belongs to another campaign's group (see
+[One device, one campaign](#one-device-one-campaign)). A device added directly
+in Entra or Intune skips both steps: if it is still in `AgenShield — Uninstall`
+from an earlier offboarding, the uninstall script assigned to that group
+uninstalls AgenShield from it again.
+
+### What the push deploys to Macs
+
+On macOS, the push deploys the campaign's **all-in-one profile**
+(`agenshield.mobileconfig`) with the package, unchanged. The campaign's MDM
+guide now gives the permissions profile and the enrollment profile for manual
+deployments instead (see
+[The AgenShield profiles](../../deployment/mdm/macos/profile.mdx#the-two-profiles)), but
+the connected integration keeps the all-in-one profile. That profile carries
+the enrollment token and no `UserEmail`, with two consequences:
+
+- **Nobody is signed in from the profile.** People on these Macs sign in from
+  the AgenShield app as usual. To sign people in from the profile with
+  `{{mail}}`, deploy those Macs by hand instead of pushing to them, never both;
+  see [Intune for macOS](../../deployment/mdm/macos/intune.mdx#sign-people-in-from-the-profile).
+- **The token is on every Mac at rest**, in managed preferences that every
+  local user can read. See
+  [Is the token a credential?](../../deployment/campaigns.mdx#is-the-token-a-credential)
+
+<Note>
+  **The profile pairing below is for macOS.** Windows uses its own enrollment
+  profile and installer app; do not upload a macOS profile to Windows. To push
+  macOS objects yourself, use
+  [Microsoft Intune for macOS](../../deployment/mdm/macos/intune.mdx).
+
+Mixing the two is what to avoid, and the rule is per device. A Mac the
+integration covers gets the all-in-one profile and the package. Never also push
+the permissions and enrollment profiles, or the token-free profile, to it: they
+carry the same approval payloads, and a duplicate network-filter payload
+resolves unpredictably. Never push both the package and the install command
+either.
+
+The **package** needs a profile that carries the token, here
+`agenshield.mobileconfig`: the package has no other way to receive one — see
+[The two profiles](../../deployment/mdm/macos/profile.mdx#the-two-profiles).
+
+</Note>
+
+## Connect your tenant
+
+**Settings → Integrations → Connect Microsoft Intune.** The wizard has four
+steps and takes about five minutes. AgenShield authenticates with a
+**certificate it generates** — you never create, paste, or rotate a client
+secret.
+
+<Frame caption="Settings → Integrations — where the connection starts and where its health is reported afterwards.">
+  <img
+    src="../../images/portal/intune-integrations.png"
+    alt="Integrations page in the Frontegg Portal showing the Connect Microsoft Intune starting point, with a callout reading: push enrollment to the fleet."
+  />
+</Frame>
+
+### 1. Register an app in Entra
+
+In the Entra admin center: **Entra ID → App registrations → New registration.**
+
+- Name it something recognisable, e.g. `AgenShield`.
+- Keep the default account type — **your organization only**.
+- Skip the redirect URI. It is not used.
+- Select **Register**.
+
+<Frame caption="The wizard mirrors the Entra steps as you go — register once, then hand the two IDs back.">
+  <img
+    src="../../images/portal/intune-wizard.png"
+    alt="Connect Microsoft Intune wizard, step one of four, showing the Entra path — Entra ID, App registrations, New registration — with a callout reading: register once in Entra."
+  />
+</Frame>
+
+### 2. Give AgenShield the app's identifiers
+
+Back in the wizard, enter a name for the connection plus the two GUIDs from your
+new app registration's overview page:
+
+| Field                       | Where to find it          |
+| --------------------------- | ------------------------- |
+| **Directory (tenant) ID**   | App registration overview |
+| **Application (client) ID** | App registration overview |
+
+### 3. Upload the certificate
+
+AgenShield generates a keypair, keeps the private key encrypted, and hands you
+the public half. Download it, then in your app registration go to
+**Certificates & secrets → Certificates → Upload certificate** and add the file.
+
+The wizard shows the **SHA-1 thumbprint** Entra will display after upload —
+compare the two to confirm you uploaded the right file to the right app.
+
+### 4. Add permissions and grant consent
+
+**API permissions → Add a permission → Microsoft Graph → Application
+permissions.**
+
+<Warning>
+  Pick the **Application permissions** tile. **Delegated** — the tab Entra opens
+  first — will not work: AgenShield runs with no signed-in user, and the
+  connection test fails with a Microsoft "UnknownError" if the permissions were
+  added as Delegated. This is the single most common setup mistake.
+</Warning>
+
+**Required.** The connection test probes each of these individually, so a
+failure tells you exactly which one is missing.
+
+| Permission                                    | What it is for                                                                               |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `DeviceManagementConfiguration.ReadWrite.All` | Creates the campaign's configuration profile and assigns it. Also proves your Intune license |
+| `DeviceManagementApps.ReadWrite.All`          | Publishes the installer package as an Intune app — this is what installs AgenShield          |
+| `DeviceManagementScripts.ReadWrite.All`       | Creates the uninstall script used for offboarding                                            |
+| `Group.ReadWrite.All`                         | Creates the campaign and offboarding groups and manages their membership                     |
+
+<Accordion title="Optional permissions — three Frontegg Portal conveniences, each addable later">
+  Each unlocks one specific feature and nothing else. To add one later, append
+  the permission and re-run **Grant admin consent** — no reconnection needed.
+
+| Permission                                | Enables                                                                                                           | If you skip it                                                                                                                                                                                |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Device.Read.All`                         | Browsing your device directory from the Frontegg Portal                                                           | Add devices in Intune or Entra instead, without the Frontegg Portal's membership checks                                                                                                       |
+| `User.Read.All`                           | Browsing your users from the Frontegg Portal                                                                      | Manage user-group membership from Intune or Entra instead                                                                                                                                     |
+| `DeviceManagementManagedDevices.Read.All` | Rollout progress, matching enrolled devices to their Intune records, and uninstalling a device when you revoke it | Pushes and offboarding still work; the rollout view reports the missing permission. Revoking a device no longer uninstalls it through Intune, and no error is shown: use **Offboard** instead |
+
+</Accordion>
+
+Then select **Grant admin consent for your organization**, confirm, and
+**Refresh** — every row must read "Granted". Finally, run the wizard's
+connection test.
+
+<Tip>
+  Entra propagates consent and certificate changes with a lag, so a test run
+  immediately after setup can fail and then pass. AgenShield retries
+  automatically before reporting an error. If it still fails, **Settings →
+  Integrations** shows a live per-permission status — it names the exact grant
+  that is missing rather than making you guess.
+</Tip>
+
+## Push a campaign
+
+From **Devices** (on the campaign) or **Settings → Integrations**, choose
+**Push to Intune**:
+
+1. Pick the campaign.
+2. Name the group — e.g. `AgenShield — Pilot`.
+3. Choose whether members will be **devices** or **users**.
+
+AgenShield creates the group, materializes and assigns the applicable campaign
+profiles, and assigns the installer apps. It runs in the background; check the
+reported result for each platform rather than assuming one platform's success
+proves the other.
+
+Then **add members**. Nothing deploys until the group has members — Intune
+applies a profile only to members of the group it is assigned to.
+
+<Note>
+  Membership changes take a few minutes to reach devices. That is Intune's
+  check-in cadence, not AgenShield.
+</Note>
+
+### One device, one campaign
+
+A device or user may belong to **only one AgenShield campaign group per
+connection**. If you try to add one that is already in another campaign's group,
+the whole request is refused and the conflicts are listed — moving a device
+between campaigns is a decision, not a side effect. Confirm, and AgenShield
+removes it from the other group first.
+
+## Track the rollout
+
+With `DeviceManagementManagedDevices.Read.All` granted, the push view compares
+group membership with Intune's inventory and the devices that actually enrolled.
+Where Windows rollout is available, review macOS and Windows separately:
+
+| State         | Meaning                                                                       |
+| ------------- | ----------------------------------------------------------------------------- |
+| **Connected** | AgenShield is enrolled and the device is reporting recently                   |
+| **Installed** | An AgenShield installation is matched, but the device has not reported lately |
+| **Pending**   | In the group, with no matching AgenShield installation yet                    |
+
+It also lists enrolled devices that are **not** in the group — usually machines
+that were installed by script before the MDM push existed.
+
+## Offboard a device
+
+Use **Offboard**, not "remove from group".
+
+<Warning>
+  Removing a member from the campaign group does **not** uninstall AgenShield.
+  MDMs run scripts when a device is *added* to a group, never when it is
+  removed — so a plain removal leaves the software installed and merely
+  unmanaged.
+</Warning>
+
+Successful offboarding removes the selected member from this connection's install
+targeting **before** adding it to the uninstall group, whose assigned script
+removes AgenShield at the next check-in. Re-onboarding removes uninstall-group
+membership before restoring install targeting.
+
+<Note>
+  If offboarding reports conflicting user/device assignments or incomplete
+  inventory, it has not established a safe uninstall transition. Have IT remove
+  or migrate the relevant other install assignments, resolve the inventory
+  access issue where reported, then retry the supported offboarding action.
+  Do not remove an entire user from targeting just to offboard one of that
+  user's devices. A refused action is not successful uninstall evidence.
+</Note>
+
+### Windows offboarding and reinstall timing
+
+On Windows, the uninstall script and the installer app are run by the Intune
+Management Extension, which checks in on its own schedule — about every eight
+hours, separately from the device's MDM sync. An offboarded device can
+therefore keep AgenShield for hours. To make a device check in now, restart the
+**Microsoft Intune Management Extension** service on it, for example from an
+administrator PowerShell session:
+
+```powershell
+Restart-Service -Name IntuneManagementExtension
+```
+
+If you add a device back to a campaign within about 24 hours of offboarding
+it, Intune may not reinstall AgenShield until the Intune Management Extension's
+per-app re-evaluation (GRS) record expires — about 24 hours after the
+`AgenShield Installer` app was last processed on that device. Restarting the
+Intune Management Extension does not bypass it. Wait for the interval to pass,
+or clear the device's cached evaluation of the app by following
+[Microsoft's guidance](https://learn.microsoft.com/en-us/answers/questions/1180865/intune-install-apps-how-to-re-run-the-installation).
+
+A reinstalled app is not a re-enrolled device. After AgenShield is reinstalled,
+confirm that `agenshield status` reports the device enrolled with the expected
+organization and cloud URL, and that the device appears under **Devices** in
+the Frontegg Portal and receives your organization's policy. If enrollment is
+refused because the device was enrolled before, follow
+[Re-enroll a previously enrolled Windows device](#re-enroll-a-previously-enrolled-windows-device).
+
+### Re-enroll a previously enrolled Windows device
+
+Offboarding removes AgenShield from a Windows device, but it does not release
+the device's registration with your organization. When AgenShield is installed
+on that device again, in the same campaign or another one, enrollment can be
+refused: the AgenShield app says **Your organization already holds a
+registration for this device**, and `agenshield status` does not report the
+device as enrolled. The device keeps retrying, but nothing done on the device
+resolves this, including entering a token.
+
+To recover:
+
+1. In the Frontegg Portal, go to **Devices**, find the device's old record, and
+   **revoke** it.
+2. Check whether revoking also offboarded the device. It does when AgenShield
+   can identify the device in Intune and no other active record claims it, as
+   described in
+   [Revoking a device your MDM manages](../../deployment/devices.mdx#revoking-a-device-your-mdm-manages):
+   the device is removed from every AgenShield campaign group on this
+   connection and added to the `AgenShield — Uninstall` group, whose script
+   removes AgenShield at the next check-in. If the device is now in
+   `AgenShield — Uninstall`, promptly add it back to its campaign with
+   **Assign members**, which takes it out of the uninstall group.
+3. Confirm that the device enrolled again before you consider it done:
+   `agenshield status` reports it enrolled with the expected organization and
+   cloud URL, the device appears under **Devices** in the Frontegg Portal and
+   receives your organization's policy, and, after any required restart,
+   `agenshield doctor` shows **Kernel enforcement** as
+   `driver loaded and enforcing policy`.
+
+If the uninstall script ran before you added the device back, AgenShield has
+been removed again, and the reinstall timing above applies.
+
+## Keep it healthy
+
+Two maintenance actions, both in **Settings → Integrations**:
+
+| Action          | When to use it                                                                                                                                                                                     |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Check setup** | Read-only verification of everything the push created — group, profile, installer app, offboarding script. It also confirms the deployed profile still byte-matches the campaign's current profile |
+| **Repair**      | Re-runs the push. Recreates anything deleted, renames a renamed group back, refreshes the profile and script to current, and re-asserts assignments                                                |
+
+If someone edits or deletes an AgenShield object in Intune or Entra, **Check
+setup** reports it and **Repair** converges it back.
+
+<Note>
+  If a revoked campaign still shows **cleanup pending**, use **Retry cleanup**
+  where that action is available, rather than repairing an install you revoked.
+  Resolve any reported assignment conflict or connection error first. Cleanup
+  can partially complete: a blocked or failed retry may have removed some
+  deployments while retaining others for a safe later retry. It is not an
+  all-or-nothing result and does not prove device uninstall succeeded. Review
+  the fully cleaned and remaining deployment counts before treating retained
+  objects as removed.
+</Note>
+
+The installer apps are shared across campaign groups. Refreshing one does not
+update devices that already have AgenShield; see
+[Update Windows devices](../../deployment/mdm/windows/intune.mdx#update-windows-devices). Use **Check setup** and
+**Repair** when the Windows or macOS object reports drift.
+
+## Next
+
+<Columns cols={2}>
+  <Card title="Intune for Windows" icon="monitor" href="../../deployment/mdm/windows/intune.mdx">
+    Windows prerequisites, what the push creates, and manual Windows setup.
+  </Card>
+  <Card title="Intune for macOS" icon="apple" href="../../deployment/mdm/macos/intune.mdx">
+    Set up the macOS objects yourself.
+  </Card>
+</Columns>

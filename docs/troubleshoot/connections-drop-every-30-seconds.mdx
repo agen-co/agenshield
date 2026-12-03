@@ -39,6 +39,17 @@ Current versions notice the restarts within a few minutes and then:
 While the filter is paused, your organization's network rules are not applied
 to AI agents on that Mac. Everything else AgenShield does keeps working.
 
+AgenShield cannot pause a network filter that your organization's configuration
+profile provides: only your MDM controls it. The app then says that it cannot
+pause its filter on this Mac, and connections keep dropping until the other
+product stops restarting. Restart the Mac, as below.
+
+It also holds back while more than one AgenShield filter entry is configured,
+because pausing one could leave another filtering. When the extra entries are
+AgenShield's own, remove them as described in
+[Duplicate filter entries](../troubleshoot/duplicate-filter-entries.mdx); AgenShield
+then tries the pause again within five minutes.
+
 On version 2026.11.0 and earlier AgenShield does none of this: the app and the
 Frontegg Portal show the Mac as healthy while connections keep dropping.
 

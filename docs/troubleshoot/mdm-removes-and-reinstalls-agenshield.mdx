@@ -1,0 +1,126 @@
+---
+title: Your MDM Removes AgenShield and Installs It Again, Over and Over
+sidebarTitle: Removed and reinstalled
+icon: repeat
+description: What it means when your MDM keeps removing AgenShield from a Mac and installing it again, how to confirm which app assignment removes it, and how to stop the loop.
+---
+
+## What you see
+
+- AgenShield disappears from a Mac and comes back at a later check-in, again
+  and again.
+- Your MDM shows the AgenShield app as removed and then installed for the same
+  Mac, or a removal you never asked for.
+- On releases that remove AgenShield while the profile stays installed, the
+  Mac may also leave and rejoin your device list in the Frontegg Portal.
+
+## What it means
+
+AgenShield does not remove itself. Your MDM removes it because it was told to
+remove **an** AgenShield app from the Mac, while another assignment still
+installs AgenShield there. The usual causes, most likely first:
+
+1. **Two AgenShield apps in your MDM.** For example an older upload with your
+   own scripts, the same kit uploaded twice, or a retired or deleted older
+   version. Removing one of them removes AgenShield itself, and the other one
+   installs it again.
+2. **An assignment group whose membership changes.** A Mac that leaves the
+   group, even for one check-in, loses the app and the profile, and gets both
+   back when it returns. Dynamic criteria, exclusion groups and membership set
+   by a workflow or a sensor all do this.
+3. **A removal by hand or by a scheduled script**, which your MDM then undoes
+   by installing AgenShield again.
+
+On Workspace ONE, the current MDM kit's Uninstall Check and Pre-Uninstall
+scripts hold the first cause back: while another AgenShield app is still
+assigned to the Mac, they remove nothing. Workspace ONE runs the scripts of
+the app it is removing, so they help only in the apps that carry them. Current
+AgenShield releases also refuse such a removal themselves when it runs
+AgenShield's own uninstall.
+
+## Confirm it
+
+On an affected Mac, in Terminal:
+
+```bash
+sudo grep -nE "\[(install-check|uninstall-check|pre-uninstall|uninstall)\]" /Library/Logs/agenshield-mdm.log /Library/Logs/agenshield-workspace-one.log
+```
+
+- `Another assignment still installs AgenShield (...) - nothing to remove`: the
+  kit held a removal ordered for another AgenShield app back. The name in
+  brackets is the app that stays assigned. Cause 1.
+- `[uninstall-check] AgenShield is installed ... - uninstall needed`, then
+  `[uninstall] AgenShield is removed`: an app that carries the kit's scripts was
+  removed from the Mac. Check that app's assignment (cause 2).
+- `[install-check] AgenShield not installed: missing - install needed` with no
+  uninstall lines before it: something other than the kit removed AgenShield.
+- `WS1-GUARD-UNKNOWN`: the kit found Workspace ONE set up on the Mac but could
+  not find or read the list of apps assigned to it (for about a day of checks), so it
+  decided as an earlier kit would. Send this line to support with the
+  diagnostics bundle.
+- `WS1-GUARD-STALE`: AgenShield was only in Workspace ONE's retry, download or
+  workflow lists for about a day of checks, with no assignment, so the kit let the removal go
+  ahead.
+- `AllowRemovalWhileAssigned is true in the AgenShield profile`: your
+  organization allowed removals while an app is assigned, so the kit removed
+  AgenShield although another app installs it again. Remove that setting.
+
+On Workspace ONE, the Mac's own record of what it removed and installed:
+
+```bash
+L="/Library/Application Support/AirWatch/Data/Munki/Managed Installs/Logs"
+sudo grep -iE "(Removal|Install) of .*agenshield" "$L/Install.log"
+```
+
+Two different names, one removed and the other installed, prove cause 1.
+
+## Stop the loop
+
+1. Put the current kit's Pre-Uninstall and Uninstall Check scripts into
+   **every** AgenShield app you can still edit in your MDM: active, retired
+   and inactive ones. A fix in the app you keep does not reach the removal of
+   another one. On Workspace ONE,
+   [Check the scripts on a Mac](../deployment/mdm/macos/workspace-one.mdx#check-the-scripts-on-a-mac)
+   lists which apps carry the current scripts.
+2. Keep exactly one AgenShield app, and ship new versions as versions of that
+   app.
+3. Retire every other AgenShield app without removing AgenShield from the
+   Macs. On Workspace ONE: set that app's **Uninstall Check Script** and
+   **Pre-Uninstall Script** each to `#!/bin/bash` and `exit 1`, **Save &
+   Publish**, wait one check-in, then deactivate or delete it. See
+   [Keep one AgenShield app](../deployment/mdm/macos/workspace-one.mdx#keep-one-agenshield-app).
+4. Assign the app and the AgenShield profile to one stable group: static
+   criteria, no exclusion groups, no membership a workflow or a sensor changes.
+5. On Workspace ONE, set **App Removal Protection** low, for example 1 to 5
+   devices in 60 minutes.
+6. Remove any scheduled script of your own that uninstalls AgenShield.
+
+An app that is already deleted cannot be edited, and Workspace ONE keeps its
+removal waiting for as long as AgenShield is on the Mac; restarting the Mac
+does not clear it. Update AgenShield to a current release, which refuses that
+removal when it runs AgenShield's own uninstall. If the deleted app removes
+AgenShield's files directly instead, ask Omnissa support to clear the queued
+removal. See
+[An AgenShield app that is already deleted](../deployment/mdm/macos/workspace-one.mdx#an-agenshield-app-that-is-already-deleted).
+
+## Installed again with no removal in between
+
+If the log shows only installs, `[install-check] ... install needed` again and
+again with no `[uninstall-check]` or `[uninstall]` lines and AgenShield never
+gone, Workspace ONE itself may force the reinstall. An app definition carrying
+the `HubForceReinstall` key is installed at every check-in whatever the Install
+Check answers, and AgenShield's scripts cannot stop it. To check on the Mac:
+
+```bash
+sudo grep -c HubForceReinstall "/Library/Application Support/AirWatch/Data/Munki/Munki_Repo/catalogs/device_catalog.plist"
+```
+
+A count above `0` means one of the Mac's apps carries it. Ask Omnissa support
+how to remove it from the AgenShield app.
+
+## When to contact support
+
+If AgenShield is still removed and reinstalled after you kept one app and a
+stable group, [collect a diagnostics bundle](../troubleshoot/collecting-diagnostics.mdx)
+on an affected Mac and contact support. Include the time AgenShield was
+removed, and your MDM's list of AgenShield apps with their assignments.

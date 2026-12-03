@@ -18,7 +18,7 @@ their activity visible in the [Frontegg Portal](https://portal.frontegg.com).
 <Note>
   New to the product? [How AgenShield works](../how-it-works.mdx) explains the policy
   model and enforcement modes in five minutes. Rolling out to a fleet? Use the
-  [MDM guide](../deployment/mdm/overview.mdx) instead — it pre-approves
+  [MDM guide](../deployment/mdm/macos/overview.mdx) instead — it pre-approves
   everything below so nobody is prompted.
 </Note>
 

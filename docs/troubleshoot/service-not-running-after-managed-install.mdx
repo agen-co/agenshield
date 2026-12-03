@@ -1,0 +1,74 @@
+---
+title: AgenShield's Background Service Is Not Running After a Managed Install
+sidebarTitle: Service missing after managed install
+icon: server-off
+description: What it means when your MDM reports AgenShield as installed but the Mac's background service is not running, and a later reinstall is refused because the device is already registered, and how to bring the Mac back.
+---
+
+## What you see
+
+- Your MDM reports the AgenShield install as successful, sometimes "installed
+  with a warning".
+- On the Mac, `agenshield status` says the background service is not running,
+  and the menu bar shows **Offline**.
+- In the Frontegg Portal the device stops reporting.
+- After AgenShield is removed and installed again, the Mac installs but never
+  enrolls, and the install log says the device is already registered.
+
+## What it means
+
+A script that runs around the install, usually a post-install script of your
+own, unloaded AgenShield's background service and loaded it again straight
+away, for example to edit its launch configuration. macOS was still stopping
+the service when the script asked to load it, so the second request failed and
+the service stayed unloaded. The Mac then runs without AgenShield's protection,
+while the MDM sees the files in place and reports success.
+
+If AgenShield is removed while the service is unloaded, AgenShield cannot
+release the Mac from your organization's device list, and still deletes the
+Mac's local identity. The Portal keeps the old record, so the next install on
+the same Mac is refused as already registered.
+
+Fixed in a version later than 2026.11.2: AgenShield loads its background service
+again on its own within a few minutes if something unloads it.
+
+## Confirm it
+
+In Terminal:
+
+```bash
+agenshield status
+sudo launchctl print system/com.frontegg.AgenShield.daemon
+```
+
+`Could not find service "com.frontegg.AgenShield.daemon" in domain for system`
+means the service is not loaded. Your MDM's log for the install shows which
+scripts ran around it.
+
+## Bring the Mac back
+
+1. Remove every script of your own from your MDM configuration that stops,
+   reloads or edits AgenShield's launch configuration. AgenShield's installer
+   already sets it up for the signed-in user. Use the scripts in
+   [lifecycle scripts](../deployment/mdm/macos/lifecycle-scripts.mdx) instead of your own.
+2. Load the service again. Restarting the Mac does it, and so does reinstalling
+   AgenShield. Or, in Terminal:
+
+   ```bash
+   sudo launchctl bootstrap system /Library/LaunchDaemons/com.frontegg.AgenShield.daemon.plist
+   agenshield status
+   ```
+
+3. If the install log says the device is already registered, remove the Mac in
+   the Frontegg Portal (**Devices**), then install AgenShield again. See
+   [Device removed](../troubleshoot/device-removed.mdx).
+
+Before you remove AgenShield from a Mac, check that `agenshield status` shows
+the service running, so the uninstall can release the Mac from your device list.
+
+## When to contact support
+
+If the service is unloaded again after you removed your own scripts, or the
+Mac still does not enroll after you removed it in the Portal,
+[collect a diagnostics bundle](../troubleshoot/collecting-diagnostics.mdx) and contact
+support. Include the time of the install and your MDM's log for it.

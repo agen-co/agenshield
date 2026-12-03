@@ -1,0 +1,202 @@
+---
+title: "Deploy AgenShield with any other MDM"
+sidebarTitle: Other MDMs
+icon: boxes
+description: "Deploy AgenShield from any MDM that can push custom macOS configuration profiles on the device channel: three questions decide whether it installs the package with the lifecycle scripts or runs the install command, and whether it can sign people in from the enrollment profile."
+---
+
+AgenShield does not require a specific MDM. If yours can push **custom macOS
+configuration profiles** on the device channel, it can approve AgenShield
+silently. How it then installs AgenShield depends on what it can run.
+
+Microsoft Intune, Jamf, Workspace ONE, JumpCloud and Mosyle have pages of their
+own; see [Choose your MDM](../../../deployment/mdm/macos/overview.mdx#choose-your-mdm).
+
+## Ask your MDM three questions
+
+1. **Can it push an unmodified custom `.mobileconfig` on the device (system)
+   channel?** If yes, AgenShield's approvals are silent. If no, it cannot
+   deploy AgenShield without prompts.
+2. **Can it run scripts around a package** (a check before the install, a
+   script before it and one after)?
+   - **Yes:** install the package with the
+     [lifecycle scripts](../../../deployment/mdm/macos/lifecycle-scripts.mdx).
+   - **No, but it can run a root script:** use the install command.
+   - **Neither:** push the package and report from your MDM's app inventory
+     (bundle ID `com.frontegg.AgenShield`).
+
+   Every answer takes the same two profiles.
+
+3. **Can a custom profile fill in the email of the user assigned to the Mac?**
+   This one is optional. If your MDM documents such a variable for a custom
+   profile delivered to the device, you can add it to the enrollment profile and
+   [sign people in from the profile](#sign-people-in-from-the-profile). If it
+   does not, deployment is the same, and people sign in from the AgenShield
+   app.
+
+The trade-offs are on [Choose how to install](../../../deployment/mdm/macos/choose-a-route.mdx).
+
+## Before you start
+
+- Apple silicon Macs on macOS 14 or later, enrolled in your MDM with user
+  approval or through Automated Device Enrollment.
+- From your campaign's MDM guide in the [Frontegg Portal](https://portal.frontegg.com),
+  with **Other** chosen: the **permissions profile**
+  (`permissions.mobileconfig`), the **enrollment profile**
+  (`enrollment.mobileconfig`), and the install script or the
+  [MDM kit](../../../deployment/mdm/macos/lifecycle-scripts.mdx#get-the-scripts).
+
+## 1. Add the profiles
+
+Upload both profiles unmodified, each as its own custom profile, on the
+**device (system)** channel, scoped to your device group. The one edit you may
+make is an email variable you have checked (question 3), in the enrollment
+profile. Many MDMs re-sign uploaded profiles; that is fine. Do not rebuild them
+in your MDM's own payload editors, and if your MDM has native system extension
+or privacy items, push either those or the permissions profile, never both.
+
+Some MDMs keep only the settings they know from an uploaded profile. After the
+upload, check on a test Mac that every payload is there (see
+[What the profile contains](../../../deployment/mdm/macos/profile.mdx#what-the-profile-contains)):
+
+```bash
+sudo profiles show -type configuration -output stdout-xml | grep -E "PayloadType|AuthenticationMethod|NonRemovableFromUISystemExtensions"
+```
+
+A transparent proxy payload without its `AuthenticationMethod` makes macOS
+refuse the whole profile. See
+[Profile fails to install](../../../troubleshoot/mdm-profile-fails-to-install.mdx).
+
+## 2. Add AgenShield
+
+<Tabs sync={false}>
+  <Tab title="Package with scripts" icon="package">
+    1. Upload `AgenShield-<version>-arm64.pkg` from the MDM kit as an app or
+       package.
+    2. Put each [lifecycle script](../../../deployment/mdm/macos/lifecycle-scripts.mdx)
+       in the field your MDM has for it (table below).
+    3. Assign it to the same group as the profiles.
+
+  </Tab>
+  <Tab title="Install command" icon="terminal">
+    Add the install script from your campaign's MDM guide as a root script or
+    command object, targeting the same group:
+
+    ```bash
+    #!/bin/bash
+    script="$(curl -fsSL 'https://<your-backend-url>/resources/campaigns/v1/<campaign-token>/install.sh')" || exit
+    printf '%s\n' "$script" | bash
+    ```
+
+    Give it a timeout of at least 900 seconds. What its result means is on
+    [Choose how to install](../../../deployment/mdm/macos/choose-a-route.mdx#what-its-result-means).
+
+  </Tab>
+</Tabs>
+
+## 3. Where the kit's scripts go
+
+Exit codes mean different things in different MDMs. Ask two more questions:
+
+| Question                                                                                | Answer                            | Setting                                       |
+| --------------------------------------------------------------------------------------- | --------------------------------- | --------------------------------------------- |
+| For its install or detection check, does exit `0` mean "install needed" or "installed"? | "Install needed"                  | `MODE="installcheck"` (the default)           |
+|                                                                                         | "Installed"                       | `MODE="audit"`                                |
+|                                                                                         | It reads a `<result>` tag         | `MODE="attribute"`                            |
+|                                                                                         | It stores what the script prints  | `MODE="value"`, or the inventory check        |
+| What does it do when a post-install script fails?                                       | Shows a warning, or nothing       | Keep the post-install script as it is         |
+|                                                                                         | Retries, reinstalls or uninstalls | `WARN_ONLY="true"` in the post-install script |
+
+Where your MDM has one slot for a removal, use the
+[remove script](../../../deployment/mdm/macos/lifecycle-scripts.mdx#remove). Where it has
+no pre-uninstall field, leave that script out: the uninstall script makes the
+same checks.
+
+## 4. Assign
+
+Assign both profiles first, then the app or script, to the same group. With the
+package, the pre-install script holds the install until the profiles are there.
+With the install command, the Mac enrolls in either order.
+
+## 5. Verify
+
+```bash
+sudo profiles show -type configuration | grep -i agenshield          # both profiles are installed
+systemextensionsctl list | grep frontegg | grep "activated enabled"  # both extensions, after the first sign-in
+agenshield status                                                    # running and enrolled
+```
+
+The Mac appears under **Devices** in the Frontegg Portal within a few minutes.
+
+## Remove AgenShield
+
+1. Take the Mac out of the app's or script's assignment, so your MDM does not
+   install AgenShield again.
+2. Run the uninstall: your MDM's uninstall field with the kit's scripts, the
+   [remove script](../../../deployment/mdm/macos/lifecycle-scripts.mdx#remove) as a root
+   script, or the campaign's uninstall script (see
+   [Install and uninstall](../../../getting-started/install-and-uninstall.md#unattended-through-your-mdm)).
+3. Remove both AgenShield profiles (on a Mac with an older AgenShield profile,
+   that profile).
+
+With AgenShield later than `2026.11.2`, steps 2 and 3 work in either order. See
+[Remove AgenShield](../../../deployment/mdm/macos/lifecycle-scripts.mdx#remove-agenshield).
+
+## JumpCloud
+
+The install command as a JumpCloud command, with the two profiles. See
+[JumpCloud](../../../deployment/mdm/macos/jumpcloud.mdx).
+
+## Mosyle
+
+The install command as a Custom Command, or the package, with the two
+profiles. See [Mosyle](../../../deployment/mdm/macos/mosyle.mdx).
+
+## Workspace ONE (Omnissa)
+
+The package as an internal app with the kit's seven scripts. See
+[Omnissa Workspace ONE UEM](../../../deployment/mdm/macos/workspace-one.mdx).
+
+<a id="kandji" />
+
+## Anything else
+
+Any other MDM follows the steps above: answer the
+[three questions](#ask-your-mdm-three-questions), and check every payload on a
+pilot Mac after the upload, and every script too (see
+[Check the scripts a Mac received](../../../deployment/mdm/macos/lifecycle-scripts.mdx#check-the-scripts-a-mac-received)).
+Jamf has its own page: [Jamf](../../../deployment/mdm/macos/jamf.mdx).
+
+## Sign people in from the profile
+
+The enrollment profile downloaded with **Other** chosen carries no
+`UserEmail`, so people sign in from the AgenShield app as usual. AgenShield cannot know your MDM's
+variable, and a guessed one would reach the Mac as plain text.
+
+If your MDM documents a variable that fills in the email of the user assigned
+to the Mac inside a custom profile delivered to the device:
+
+1. Add it as `UserEmail`, as
+   [Add your MDM's own variable](../../../deployment/mdm/macos/user-identity.mdx#add-your-mdms-own-variable)
+   shows. Add `DeviceName` the same way only if your MDM documents a variable
+   for the computer's name.
+2. Push the enrollment profile to a pilot Mac with an assigned user, and check
+   that the installed value is that user's email, not the variable.
+3. Roll it out only then. If the pilot shows the variable itself, or nothing,
+   take the key out again.
+
+What the Mac does with the email is on
+[Sign people in from the profile](../../../deployment/mdm/macos/user-identity.mdx). If it
+does not work, see
+[The profile's email is not used](../../../troubleshoot/mdm-user-email-not-resolved.mdx).
+
+## Next
+
+<Columns cols={2}>
+  <Card title="Lifecycle scripts" icon="file-code" href="../../../deployment/mdm/macos/lifecycle-scripts.mdx">
+    What each script does, and each script to copy.
+  </Card>
+  <Card title="The AgenShield profiles" icon="file-badge" href="../../../deployment/mdm/macos/profile.mdx">
+    What each payload approves.
+  </Card>
+</Columns>

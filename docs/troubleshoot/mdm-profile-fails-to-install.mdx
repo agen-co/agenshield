@@ -2,10 +2,10 @@
 title: The MDM profile reaches the device but fails to install
 sidebarTitle: Profile fails to install
 icon: file-warning
-description: The AgenShield configuration profile is assigned in your MDM and shows against the device, but never installs. How to fix the Workspace ONE upload bug, confirm the device is eligible, and find the exact payload macOS rejected.
+description: An AgenShield configuration profile is assigned in your MDM and shows against the device, but never installs. How to fix the Workspace ONE upload bug, confirm the device is eligible, and find the exact payload macOS rejected.
 ---
 
-Your MDM shows the AgenShield profile assigned to a Mac — the device may even
+Your MDM shows an AgenShield profile assigned to a Mac — the device may even
 list it as pending — but it never installs, and the device never turns up in
 the Frontegg Portal.
 
@@ -16,9 +16,15 @@ instead.
 
 ## Why one problem breaks the whole profile
 
-macOS installs a configuration profile **atomically**. The AgenShield profile
-carries six payloads, and if macOS refuses any single one, it discards the
-entire profile — including the five payloads it would have accepted.
+macOS installs a configuration profile **atomically**. The permissions profile
+carries the system extension policy, the content filter, the transparent proxy,
+notifications, background items and Full Disk Access. The enrollment profile
+carries the AgenShield settings, plus a root certificate for each network
+inspection root when your campaign has one. An older all-in-one or token-free
+profile carries all of them. If macOS refuses any single payload, it discards
+the entire profile, including every payload it would have accepted. The
+payloads are listed in
+[What the profile contains](../deployment/mdm/macos/profile.mdx#what-the-profile-contains).
 
 So a failure here is almost never "the profile is broken". It is one payload
 that this particular device, channel, or MDM console would not take.
@@ -35,17 +41,26 @@ Profiles downloaded from an install campaign **no longer contain that line**,
 so a freshly downloaded profile uploads cleanly. Older downloads and
 hand-rebuilt profiles still carry it.
 
+The enrollment XML you paste into **Custom Settings** is a different case: it
+is payload `<dict>` entries, not a whole profile. A whole `.mobileconfig`
+pasted there, with its `Configuration` wrapper, does not work. See
+[Workspace ONE](../deployment/mdm/macos/workspace-one.mdx#add-the-enrollment-xml-as-custom-settings).
+
 <Steps>
-  <Step title="Check the second line of your profile">
-    Open it in an editor that does not rewrite the file — VS Code, BBEdit,
-    `nano`:
+  <Step title="Check the second line of each profile">
+    Open each file you upload in an editor that does not rewrite it — VS Code,
+    BBEdit, `nano` — or print its first two lines. The enrollment XML is
+    pasted as Custom Settings, so `permissions.mobileconfig` is the file to
+    check, plus `enrollment.mobileconfig` if your MDM guide offered it as a
+    download:
 
     ```bash
-    head -2 agenshield.mobileconfig
+    head -2 permissions.mobileconfig
     ```
 
     If the second line is `<plist version="1.0">`, this is not your problem —
-    skip to [the prerequisites](#confirm-the-device-can-accept-these-payloads).
+    skip to
+    [the prerequisites](#confirm-the-device-can-accept-these-payloads).
 
   </Step>
   <Step title="Delete the DOCTYPE line if it is there">
@@ -57,7 +72,7 @@ hand-rebuilt profiles still carry it.
 
     The file should now begin with `<?xml version="1.0" encoding="UTF-8"?>`
     followed directly by `<plist version="1.0">`. Simplest fix of all:
-    re-download the profile from the campaign.
+    download the profile again from the campaign.
 
   </Step>
   <Step title="Re-upload as a device profile">
@@ -67,11 +82,16 @@ hand-rebuilt profiles still carry it.
 </Steps>
 
 The line is optional in XML and macOS reads the profile identically without it.
-Confirm the file is still valid before uploading:
+Confirm each file is still valid before uploading:
 
 ```bash
-plutil -lint agenshield.mobileconfig     # expect: OK
+plutil -lint permissions.mobileconfig     # expect: OK
 ```
+
+This fixes a profile that does not install. A profile that installed but whose
+email still reads `{EmailAddress}` is a different problem, and removing the
+line does not change it; see
+[The profile's email is not used](../troubleshoot/mdm-user-email-not-resolved.mdx).
 
 <Warning>
   Do not sign the profile to try to fix this. A signature grants no extra
@@ -83,8 +103,9 @@ plutil -lint agenshield.mobileconfig     # expect: OK
 
 ## Confirm the device can accept these payloads
 
-Four of the six payloads only install on the **device channel**, and three of
-those additionally require the Mac to be **user-approved MDM**. Supervision and
+Four of the payloads, all in the permissions profile, only install on the
+**device channel**, and three of those additionally require the Mac to be
+**user-approved MDM**. Supervision and
 Automated Device Enrollment are _not_ required — user-approved enrollment is
 enough.
 
@@ -147,49 +168,63 @@ sudo profiles show -type configuration | grep -i -B2 -A6 agenshield
 
 ## Still failing: isolate by splitting
 
-If the profile still fails and the log is not conclusive, push the payloads
-separately to find the one that is refused. The campaign already offers a split
-set — `enrollment.mobileconfig`, `approval.mobileconfig`, `pppc.mobileconfig` —
-which narrows six payloads down to three profiles in one pass.
+If a profile still fails and the log is not conclusive, push the payloads
+separately to find the one that is refused. The campaign's two profiles are
+already split by function, so push them one at a time, on a test Mac, in this
+order. The first one that fails identifies the problem:
 
-Push them one at a time, in this order. The first one that fails identifies the
-problem:
+1. `enrollment.mobileconfig` (on Workspace ONE, the Custom Settings profile) —
+   the AgenShield settings, and the root certificate when your campaign has
+   one; installs almost anywhere
+2. `permissions.mobileconfig` — the approvals; needs the device channel,
+   user-approved MDM **and** macOS 13+
 
-1. `enrollment.mobileconfig` — managed preferences only; installs almost anywhere
-2. `pppc.mobileconfig` — needs user-approved MDM
-3. `approval.mobileconfig` — needs user-approved MDM **and** macOS 13+
+If the enrollment profile installs and the permissions profile does not, the
+device fails one of
+[the prerequisites](#confirm-the-device-can-accept-these-payloads) above. If
+both fail, the profiles are not
+reaching the device intact — go back to the Workspace ONE step above.
 
-If `enrollment.mobileconfig` installs and the other two do not, the device is
-not user-approved MDM. If all three fail, the profile is not reaching the
-device intact — go back to the Workspace ONE step above.
+The Frontegg Portal no longer offers the three-part download (**Profile won’t
+install? Download it in three parts**). The two profiles replace it.
 
 <Warning>
-  Once you have found the answer, remove the split profiles before pushing the
-  all-in-one profile again. Running both variants leaves two content-filter
-  payloads naming the same network extension, which macOS resolves
-  unpredictably.
+  Use a test Mac with no other AgenShield profile. The permissions profile has
+  the same identifier as the token-free profile (`deployment.mobileconfig`):
+  pushed to a Mac that has the token-free profile, it **replaces** it. Pushed
+  next to an all-in-one profile (`agenshield.mobileconfig`), it leaves two
+  content-filter payloads naming the same network extension, which macOS
+  resolves unpredictably.
 </Warning>
 
 ## When to escalate
 
 If the profile installs cleanly and the device still never appears in the
-Frontegg Portal, the profile is no longer the problem — check that the token
-reached the device:
+Frontegg Portal, the profile is no longer the problem. Check what reached the
+device:
 
 ```bash
 plutil -p "/Library/Managed Preferences/com.frontegg.AgenShield.plist" | sed -E 's/=> ".*"/=> (set)/'
 ```
 
-Both `CampaignToken` and `CloudUrl` must show as `(set)`. The redaction in that
-command is what keeps the token out of your ticket — do not paste the raw plist
-into a ticket or chat. Retries happen every five minutes.
+- **With the enrollment profile** (`enrollment.mobileconfig`), or an older
+  all-in-one profile (`agenshield.mobileconfig`), both `CampaignToken` and
+  `CloudUrl` must show as `(set)`. Retries happen every five minutes.
+- **With an older token-free profile** (`deployment.mobileconfig`),
+  `CampaignToken` is absent by design; `CloudUrl` and the campaign's other
+  settings show. The token comes from the install command: check the result
+  your MDM recorded for it, and `agenshield status`.
+
+The redaction in that command is what keeps the token out of your ticket: do not
+paste the raw plist into a ticket or chat.
 
 <Note>
   This file is readable by anyone signed in to the Mac — macOS stores managed
   preferences that way so applications can read their own settings, and signing
-  the profile does not change it. Treat an enrollment token as shared, not
-  secret: revoke the campaign once your rollout finishes, and prefer a separate
-  short-lived campaign per rollout.
+  the profile does not change it. The token is a narrow credential: it can only
+  enroll a Mac into your fleet. Treat it as a secret all the same, scope it to
+  the Macs you deploy to, and revoke the campaign if it leaks. See
+  [Is the token a credential?](../deployment/campaigns.mdx#is-the-token-a-credential)
 </Note>
 
 If both are set and enrollment still does not happen, collect diagnostics and
@@ -198,10 +233,13 @@ contact support — see [Collecting diagnostics](../troubleshoot/collecting-diag
 ## Related
 
 <Columns cols={2}>
-  <Card title="MDM deployment" icon="building-2" href="../deployment/mdm/overview.mdx">
-    What the profile contains and how the two-push deployment works.
+  <Card title="The AgenShield profiles" icon="file-badge" href="../deployment/mdm/macos/profile.mdx">
+    What the profiles contain, and when to upload them again.
   </Card>
-  <Card title="Other MDMs" icon="boxes" href="../deployment/mdm/other.mdx">
-    Workspace ONE, Kandji, JumpCloud, Mosyle, and anything that accepts a custom profile.
+  <Card title="MDM on macOS" icon="building-2" href="../deployment/mdm/macos/overview.mdx">
+    Your MDM's page, and how a device joins your fleet.
+  </Card>
+  <Card title="The profile's email is not used" icon="user-x" href="../troubleshoot/mdm-user-email-not-resolved.mdx">
+    The profile installed, but the Mac does not sign in as its user.
   </Card>
 </Columns>

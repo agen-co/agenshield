@@ -1,0 +1,334 @@
+---
+title: "Deploy AgenShield with Jamf"
+sidebarTitle: Jamf
+icon: server-cog
+description: "Deploy AgenShield to Macs from Jamf Pro (the two profiles at computer level, then the package with the lifecycle scripts or the install command in a policy) or from Jamf Now (a Blueprint with the two profiles and the package), and sign people in from the enrollment profile with Jamf Pro's variables."
+---
+
+Jamf Pro and Jamf Now deploy AgenShield differently, so each has its own
+section:
+
+- **[Jamf Pro](#jamf-pro)** runs scripts in its policies. It installs the
+  package with the kit's pre-install and post-install scripts, or runs the
+  install command. It can also fill in each Mac's user and name in the
+  enrollment profile.
+- **[Jamf Now](#jamf-now)** runs no scripts. A Blueprint delivers the two
+  profiles and the package, and people sign in from the AgenShield app.
+
+Roll out to a pilot group first, and run each check on this page on one of its
+Macs before you widen the scope.
+
+# Jamf Pro
+
+## Before you start
+
+- Macs with Apple silicon on macOS 14 or later, enrolled in Jamf Pro through
+  Automated Device Enrollment or user-approved enrollment.
+- From your campaign's MDM guide in the [Frontegg Portal](https://portal.frontegg.com),
+  with **Jamf Pro** chosen:
+  - the **permissions profile** (`permissions.mobileconfig`) and the
+    **enrollment profile** (`enrollment.mobileconfig`), for both routes;
+  - for the **Installer package** route: the
+    [MDM kit](../../../deployment/mdm/macos/lifecycle-scripts.mdx#get-the-scripts), which
+    holds the package and the scripts;
+  - for the **Install script** route: the install script.
+- A Jamf Pro account that can create configuration profiles, packages,
+  scripts, smart groups and policies.
+
+## 1. Choose how to upload the profiles
+
+Jamf Pro treats a signed profile and an unsigned one differently
+([Uploading a configuration profile](https://learn.jamf.com/r/en-US/jamf-pro-documentation-current/Uploading_a_Configuration_Profile_macOS)).
+The variables are in the enrollment profile; the VPN payload is in the
+permissions profile.
+
+|                                                      | Unsigned upload                                                                                                                                | Signed upload                                                                                  |
+| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| **`$EMAIL` and `$COMPUTERNAME`**                     | Jamf fills them in on each Mac                                                                                                                 | Left as they are. AgenShield ignores them, and people sign in from the AgenShield app as usual |
+| **The payloads**                                     | Jamf reads them into its own payload settings. Jamf says settings it does not know may not deploy correctly, so check every one on a pilot Mac | Deployed unchanged                                                                             |
+| **The VPN payload** (AgenShield's transparent proxy) | Jamf's editor may ask for a server address                                                                                                     | Jamf does not edit it                                                                          |
+
+- **To sign people in from the profile**, upload the enrollment profile
+  unsigned, then [check every payload](#2-add-the-profiles) on a pilot Mac.
+- **If you do not need that**, or the pilot Mac is missing a payload, sign the
+  profile before you upload it. People then sign in from the AgenShield app.
+
+If Jamf's editor asks for a server address on the VPN payload, enter
+`AgenShield`, the value the profile already carries. Never enter another value,
+such as an IP address: AgenShield can then treat the proxy setting as stale and
+try to replace it, and macOS asks for an administrator's password.
+
+Upload the enrollment profile downloaded with **Jamf Pro** chosen. One
+downloaded for another MDM carries that MDM's variable, which Jamf delivers as
+plain text.
+
+## 2. Add the profiles
+
+1. **Computers → Configuration Profiles → Upload**, and select
+   `permissions.mobileconfig`.
+2. Set **Level** to **Computer Level**.
+3. On the **Scope** tab, add the computers or the group you roll out to.
+4. **Save**.
+5. Repeat for `enrollment.mobileconfig`, with the same level and scope.
+
+Scope the profiles to computers once they are enrolled. Do not add them to a
+PreStage enrollment: Jamf does not fill in variables in the profiles a PreStage
+installs
+([PreStage enrollment payload reference](https://learn.jamf.com/r/en-US/jamf-pro-documentation-current/Computer_PreStage_Enrollment_Payload_Reference)).
+
+Check on a pilot Mac that both profiles installed with every payload (see
+[What the profile contains](../../../deployment/mdm/macos/profile.mdx#what-the-profile-contains)):
+
+```bash
+sudo profiles show -type configuration | grep -i agenshield
+sudo profiles show -type configuration -output stdout-xml | grep -E "PayloadType|AuthenticationMethod|NonRemovableFromUISystemExtensions"
+```
+
+A transparent proxy payload without its `AuthenticationMethod` makes macOS
+refuse the whole profile. See
+[Profile fails to install](../../../troubleshoot/mdm-profile-fails-to-install.mdx).
+
+## 3. Add AgenShield
+
+<Tabs sync={false}>
+  <Tab title="Package with scripts" icon="package">
+    1. **Settings → Computer Management → Packages → New**, and upload
+       `AgenShield-<version>-arm64.pkg` from the kit.
+    2. **Settings → Computer Management → Scripts → New**: add the kit's
+       [pre-install script](../../../deployment/mdm/macos/lifecycle-scripts.mdx#pre-install)
+       and [post-install script](../../../deployment/mdm/macos/lifecycle-scripts.mdx#post-install),
+       unchanged.
+    3. **Computers → Policies → New**, named for example `Install AgenShield`:
+       - **Packages** payload: the package, action **Install**.
+       - **Scripts** payload: the pre-install script with priority **Before**,
+         the post-install script with priority **After**.
+       - **Maintenance** payload: **Update Inventory** on.
+       - Trigger **Recurring Check-in**, frequency **Once per computer**.
+    4. Scope it as [Assign in the right order](#4-assign-in-the-right-order)
+       says.
+
+    The package downloads nothing on the Mac, so it also suits Macs with no
+    internet access beyond your organization's AgenShield address.
+
+  </Tab>
+  <Tab title="Install command" icon="terminal">
+    1. **Settings → Computer Management → Scripts → New**, and paste the
+       install script from your campaign's MDM guide:
+
+       ```bash
+       #!/bin/bash
+       script="$(curl -fsSL 'https://<your-backend-url>/resources/campaigns/v1/<campaign-token>/install.sh')" || exit
+       printf '%s\n' "$script" | bash
+       ```
+
+    2. **Computers → Policies → New**: a **Scripts** payload with that script,
+       trigger **Recurring Check-in**, frequency **Once per computer**.
+    3. Scope it to the same computers as the profiles.
+
+    Jamf runs policy scripts as root, which the install command needs. What
+    its result means is on
+    [Choose how to install](../../../deployment/mdm/macos/choose-a-route.mdx#what-its-result-means):
+    a green result means installed, enrolled **or** still enrolling.
+
+  </Tab>
+</Tabs>
+
+### Where the kit's scripts go
+
+| Kit script                                                             | Jamf Pro                                                                                                                                                      |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Install check](../../../deployment/mdm/macos/lifecycle-scripts.mdx#install-check) | For reports: an extension attribute, data type **String**, input type **Script**, with `MODE="attribute"` (see [Report on your fleet](#report-on-your-fleet)) |
+| [Pre-install](../../../deployment/mdm/macos/lifecycle-scripts.mdx#pre-install)     | The install policy's **Scripts** payload, priority **Before**                                                                                                 |
+| [Post-install](../../../deployment/mdm/macos/lifecycle-scripts.mdx#post-install)   | The install policy's **Scripts** payload, priority **After**                                                                                                  |
+| Pre-uninstall, uninstall, post-uninstall, uninstall check              | Not used: the [remove script](../../../deployment/mdm/macos/lifecycle-scripts.mdx#remove) does their job in a removal policy                                              |
+
+## 4. Assign in the right order
+
+Assign the profiles first, and let the policy's scope hold the install back
+until they are there. Do not rely on the pre-install script alone to stop the
+package in the same policy:
+
+1. Create a smart group of the Macs that already have both AgenShield profiles,
+   for example with criteria on the installed configuration profiles' names.
+2. Scope the install policy to that smart group.
+3. On a pilot Mac, check that it joins the group only after both profiles
+   installed: run `sudo jamf recon` once they are there.
+
+If the install still runs first, the Mac enrolls anyway; a signed-in user may
+see one approval notice until the permissions profile arrives. To run a **Once per
+computer** policy again on a Mac where it failed, flush that Mac's entry in the
+policy's logs.
+
+## 5. Verify
+
+In Jamf Pro, the Mac's policy logs show `Install AgenShield` as completed. On
+the Mac:
+
+```bash
+sudo tail -n 20 /Library/Logs/agenshield-mdm.log                     # the kit scripts' decisions (package route)
+sudo profiles show -type configuration | grep -i agenshield          # both profiles are installed
+systemextensionsctl list | grep frontegg | grep "activated enabled"  # both extensions, after the first sign-in
+agenshield status                                                    # running and enrolled
+```
+
+The Mac appears under **Devices** in the Frontegg Portal within a few minutes.
+
+## Report on your fleet
+
+1. **Settings → Computer Management → Extension Attributes → New**, data type
+   **String**, input type **Script**, named for example `AgenShield state`.
+2. Paste the kit's
+   [install check](../../../deployment/mdm/macos/lifecycle-scripts.mdx#install-check)
+   (`lifecycle/01-install-check.sh`), and set `MODE="attribute"` on its second
+   line. It then prints the state between `<result>` tags.
+3. Check on a pilot Mac, after an inventory update, that the attribute reads
+   `current`.
+
+Each Mac then reports `current`, `outdated`, `missing`, `damaged`,
+`uninstalling` or `upgrading`. Set `MIN_VERSION` in the script to flag Macs
+below a version as `outdated`.
+
+## Remove AgenShield
+
+1. **Stop the install.** Take the Mac out of the install policy's scope, so
+   Jamf does not install AgenShield again.
+2. **Run the removal.** Add the kit's
+   [remove script](../../../deployment/mdm/macos/lifecycle-scripts.mdx#remove)
+   (`variants/remove.sh`) under **Scripts**, and run it from a policy scoped to
+   the Mac, with **Update Inventory** on. The removal needs about 12 minutes at
+   most. The campaign's uninstall script works here too; see
+   [Install and uninstall](../../../getting-started/install-and-uninstall.md#unattended-through-your-mdm).
+3. **Remove both profiles.** Take the Mac out of both profiles' scope (on a
+   Mac with an older AgenShield profile, that profile's scope), then check in
+   **System Settings → General → Device Management** on the Mac that they are
+   gone.
+
+With AgenShield later than `2026.11.2`, steps 2 and 3 work in either order. With
+`2026.11.2` or earlier, remove the profiles first. The rule and why are on
+[Remove AgenShield](../../../deployment/mdm/macos/lifecycle-scripts.mdx#remove-agenshield).
+
+## Sign people in from the profile
+
+With **Jamf Pro** chosen in the Portal's MDM guide, the enrollment profile's
+settings carry two of Jamf's payload variables
+([Payload variables](https://learn.jamf.com/r/en-US/jamf-pro-documentation-current/Payload_Variables_for_macOS_Configuration_Profiles)),
+which Jamf fills in when it installs the profile:
+
+| Key          | Variable        | Jamf fills it in from                                               |
+| ------------ | --------------- | ------------------------------------------------------------------- |
+| `UserEmail`  | `$EMAIL`        | The **Email Address** in the computer's User and Location inventory |
+| `DeviceName` | `$COMPUTERNAME` | The computer's name in Jamf Pro                                     |
+
+It works only when all of these hold:
+
+- the enrollment profile was uploaded **unsigned** ([step 1](#1-choose-how-to-upload-the-profiles));
+- it is a **Computer Level** profile, scoped to enrolled computers, not part
+  of a PreStage enrollment;
+- the computer's User and Location inventory holds the person's email.
+
+The variables are case-sensitive: keep them exactly as downloaded. A Mac whose
+variable stays unfilled keeps the normal sign-in. What the Mac does with the
+email, and how to check it, is on
+[Sign people in from the profile](../../../deployment/mdm/macos/user-identity.mdx). If it
+does not work, see
+[The profile's email is not used](../../../troubleshoot/mdm-user-email-not-resolved.mdx).
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="The install policy never runs on a Mac">
+    **Why:** the Mac is not in the smart group the policy is scoped to, usually
+    because its inventory does not list the profiles yet.
+
+    **Fix:** run `sudo jamf recon` on the Mac once the profiles are installed, and
+    check each criterion of the smart group against the Mac's inventory.
+
+  </Accordion>
+  <Accordion title="The extensions ask the user for approval">
+    **Why:** the permissions profile was uploaded at user level, the package
+    installed before it, or a payload was lost on an unsigned upload.
+
+    **Fix:** upload the profiles at **Computer Level** and
+    [check every payload](#2-add-the-profiles). See
+    [Profile fails to install](../../../troubleshoot/mdm-profile-fails-to-install.mdx).
+
+  </Accordion>
+  <Accordion title="The policy shows Failed although the package installed">
+    **Why:** the post-install script reports a pending or refused enrollment.
+
+    **Fix:** read the post-install line in the policy log, or in
+    `/Library/Logs/agenshield-mdm.log` on the Mac. See
+    [Install succeeds but the device never enrolls](../../../troubleshoot/install-succeeds-but-device-never-enrolls.mdx).
+
+  </Accordion>
+  <Accordion title="The Mac shows nobody signed in">
+    **Why:** the enrollment profile was uploaded signed, it was part of a
+    PreStage enrollment, or the computer's User and Location inventory has no
+    email.
+
+    **Fix:** see
+    [The profile's email is not used](../../../troubleshoot/mdm-user-email-not-resolved.mdx).
+    People can sign in from the AgenShield app meanwhile.
+
+  </Accordion>
+</AccordionGroup>
+
+# Jamf Now
+
+Jamf Now runs no scripts, so it installs the package with the two profiles
+and none of the kit's scripts. It has no variables for the enrollment profile,
+so people sign in from the AgenShield app.
+
+## Before you start
+
+- Macs with Apple silicon on macOS 14 or later, enrolled in Jamf Now.
+- From your campaign's MDM guide in the Frontegg Portal, with **Jamf Now**
+  chosen: the **permissions profile** (`permissions.mobileconfig`), the
+  **enrollment profile** (`enrollment.mobileconfig`) and
+  `AgenShield-<version>-arm64.pkg`. The guide offers only the package, since
+  Jamf Now runs no scripts.
+
+The package carries no enrollment token; the enrollment profile does.
+
+## Add AgenShield
+
+1. **Add the profiles:** in your Blueprint, add `permissions.mobileconfig` and
+   `enrollment.mobileconfig` as custom profiles.
+2. **Add the package:** add `AgenShield-<version>-arm64.pkg` as a custom app
+   that installs automatically.
+3. **Assign the Blueprint** to the Macs.
+
+Jamf Now delivers them at the Macs' next check-in. If the package lands before
+the profiles, the Mac still enrolls once the enrollment profile arrives; a
+signed-in user may see one approval notice for the security extension.
+
+## Verify
+
+On a pilot Mac, run the commands under [Verify](#5-verify) above (the kit's log
+is not written: there are no kit scripts). The Mac appears under **Devices** in
+the Frontegg Portal within a few minutes.
+
+## Remove AgenShield
+
+1. Remove the package from the Blueprint, so Jamf Now does not install it
+   again. That alone does not run AgenShield's uninstall.
+2. Run the campaign's uninstall command as an administrator on the Mac (see
+   [Install and uninstall](../../../getting-started/install-and-uninstall.md)), or the
+   kit's [remove script](../../../deployment/mdm/macos/lifecycle-scripts.mdx#remove) as
+   root.
+3. Remove both custom profiles from the Blueprint, then check in **System
+   Settings → General → Device Management** on the Mac that they are gone.
+
+With `2026.11.2` or earlier, remove the profiles first. See
+[Remove AgenShield](../../../deployment/mdm/macos/lifecycle-scripts.mdx#remove-agenshield).
+
+## Next
+
+<Columns cols={2}>
+  <Card title="Sign people in from the profile" icon="key-round" href="../../../deployment/mdm/macos/user-identity.mdx">
+    What the Mac does with the email, and how to check it.
+  </Card>
+  <Card title="Lifecycle scripts" icon="file-code" href="../../../deployment/mdm/macos/lifecycle-scripts.mdx">
+    What each kit script does.
+  </Card>
+</Columns>

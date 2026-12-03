@@ -5,9 +5,10 @@ icon: network
 description: Why the network extension can show "Restart required" and the network filter pauses right after your MDM updates the AgenShield configuration profile, and how to bring it back without waiting.
 ---
 
-Right after your MDM updates the AgenShield configuration profile — for example
-after you switch campaigns, change the enrollment token, or edit any part of the
-profile — a Mac can show:
+Right after your MDM updates an AgenShield configuration profile that approves
+the extensions — for example an all-in-one or token-free profile after you
+switch campaigns, change the enrollment token, or edit any part of it — a Mac
+can show:
 
 > **Restart required** — This Mac needs a restart to finish activating the
 > Network extension.
@@ -57,6 +58,12 @@ profile change, affected versions can also leave the security extension off.
 
 Deliver the system-extension approval in a profile you do not edit. Every change
 to a profile that carries it makes macOS turn the extensions off and on again.
+
+The campaign's permissions profile is that profile: it carries no token,
+address or certificate, so it never changes. The token, the settings and the
+root certificate are in the enrollment profile, and an update of it leaves the
+extensions running. See
+[The AgenShield profiles](../deployment/mdm/macos/profile.mdx#why-two-profiles).
 
 ## When to escalate
 

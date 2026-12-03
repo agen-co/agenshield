@@ -1,0 +1,90 @@
+---
+title: Extensions Ask for Approval Although the Profile Is Installed
+sidebarTitle: Approval Despite Installed Profile
+icon: shield-alert
+description: Why a managed Mac can ask for an administrator password to turn on the AgenShield extensions while the AgenShield configuration profile is still installed, usually after a second copy of the profile was removed, and how to restore the managed approval.
+---
+
+On a Mac that your MDM manages, AgenShield can show:
+
+> **Turn on the Endpoint Security extension** — Process and file protection is off
+> until you approve AgenShield's Endpoint Security extension.
+
+and
+
+> **Turn on the Network extension** — Network inspection is off until you approve
+> AgenShield's Network extension.
+
+Turning them on asks for an administrator password, although the AgenShield
+configuration profile is still installed and approves both extensions. This
+usually follows the removal of a second copy of the AgenShield profile from the
+same Mac.
+
+## What this means
+
+The profile that is still installed is not damaged. What is missing is macOS's
+record of the approval it carries.
+
+macOS records each part of an installed profile under that part's identifier.
+Two copies of the AgenShield profile carry the same identifiers, because they
+are the same file. When your MDM removes one copy, macOS removes the extension
+approval under that identifier and turns the extensions off. It does not apply
+the approval again from the copy that stays. The extensions then wait for a
+person to approve them, and a restart does not change that.
+
+Approvals that other products deliver in their own profiles are not affected,
+and they can stay in their own profiles.
+
+## How to confirm
+
+```bash
+systemextensionsctl list | grep com.frontegg.AgenShield
+```
+
+Lines ending in `[activated waiting for user]` mean macOS is waiting for an
+approval. To see whether an AgenShield profile was removed recently:
+
+```bash
+/usr/bin/log show --last 1d --style compact \
+  --predicate 'process == "mdmclient" AND eventMessage CONTAINS "AgenShield System Extensions"'
+```
+
+A line with `Will remove: AgenShield System Extensions` is the removal. The Mac's history in your MDM shows which profile it was.
+
+## How to recover
+
+To turn protection back on now, open **System Settings → General → Login Items &
+Extensions** and turn on the AgenShield entries under **Endpoint
+Security Extensions** and **Network Extensions**, or run `agenshield activate`
+in Terminal. Both ask for an administrator password.
+
+To restore the managed approval, reinstall the AgenShield profile from your
+MDM. macOS then applies the approval again, and the extensions turn on without a
+password. If your MDM does not re-send a profile that has not changed, remove the
+profile from the Mac and assign it again. Network filtering pauses briefly while
+the profile is replaced.
+
+Until the profile is reinstalled, the manual approval keeps the extensions on
+across restarts, but a later change to the profile can turn them off again and
+ask once more.
+
+## Avoiding it
+
+Deliver each AgenShield profile once per Mac, from one assignment. If a Mac has
+received the extension approval twice, remove **every** copy and then assign
+one. Never remove only one of two copies.
+
+The campaign's two profiles are not copies of each other: only the permissions
+profile carries the extension approval, and the enrollment profile carries the
+settings. Deliver both. Never deliver them next to an older all-in-one or
+token-free profile, which carries the same approval as the permissions
+profile.
+
+This applies to all AgenShield versions: it is how macOS handles two copies of
+the same profile.
+
+## When to escalate
+
+If the extensions still ask for a password after the profile was reinstalled,
+download a diagnostics bundle from the AgenShield app and contact support. See
+[Collecting diagnostics](../troubleshoot/collecting-diagnostics.mdx).

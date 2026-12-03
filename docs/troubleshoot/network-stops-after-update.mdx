@@ -18,14 +18,22 @@ never come — in the worst variant the extension is not even handed the
 connections it is supposed to answer. Either way, from that moment **the whole
 Mac loses network access** — not just AI tools.
 
+A second variant affects only **name resolution**: from seconds after the
+update, the Mac can no longer turn website names into addresses, while
+connections to a numeric address still work. It has been seen on Macs that also
+run other endpoint-security products with their own network filter, and a VPN
+or zero-trust client that handles DNS.
+
 Typical signs, starting at the exact minute the update or install ran:
 
 - Browsers spin forever; nothing loads in any application.
 - AI coding tools show connection or certificate errors — for example
   `Unable to connect to API (UNKNOWN_CERTIFICATE_VERIFICATION_ERROR)` with
   endless retries.
+- Applications report that they cannot resolve or reach a host, for example
+  `getaddrinfo ENOTFOUND` or "server not found".
 - Wi-Fi shows connected and the network itself is fine — connections open but
-  no data ever moves.
+  no data ever moves, or no name resolves.
 
 <Warning>
   A Mac in this state looks healthy almost everywhere: the network extension
@@ -37,11 +45,14 @@ Typical signs, starting at the exact minute the update or install ran:
 ## What state the product is in
 
 Nothing has been blocked by your organization's policy, and nothing is wrong
-with your network. The network extension is running but stuck: it is not
-issuing allow or block decisions at all, and macOS keeps holding every
-connection that is waiting for one. Because the stuck component sits in the
+with your network. In the first variant the network extension is running but
+stuck: it is not issuing allow or block decisions at all, and macOS keeps
+holding every connection that is waiting for one. In the name-resolution
+variant the network extension is answering normally, but macOS keeps holding the
+Mac's name lookups after the extension was replaced. Because both sit in the
 path of **all** traffic, every application is affected equally — including
-AgenShield's own connection to your organization's AgenShield backend.
+AgenShield's own connection to your organization's AgenShield backend, which is
+why your administrator cannot reach the Mac remotely while it lasts.
 
 ## Confirm it
 
@@ -54,12 +65,29 @@ Three things together make this diagnosis near-certain:
 3. **The toggle test** — turn the AgenShield network extension off (next
    section). If connectivity returns immediately, this was the cause.
 
+To tell the name-resolution variant apart, open Terminal and run:
+
+```bash
+curl -sS -o /dev/null -w '%{http_code}\n' https://1.1.1.1
+curl -sS -o /dev/null -w '%{http_code}\n' https://www.apple.com
+```
+
+If the first command prints a status code and the second fails with
+`Could not resolve host`, names are not resolving while the network itself
+works.
+
 ## Restore connectivity now
 
 Open **System Settings → General → Login Items & Extensions → Network
 Extensions**, and turn **AgenShield** off.
 
 Connectivity returns within seconds. No restart is needed.
+
+**If the switch is locked** — your organization's configuration profile keeps
+the network extension on, so System Settings does not let you turn it off —
+**restart the Mac**. A restart clears the held state, and the Mac comes back
+with AgenShield on and the network working. Restarting AgenShield's background
+service or turning the transparent proxy off and on does not help.
 
 ## After you recover
 
@@ -87,32 +115,50 @@ Two harmless quirks you may notice on the way back:
 
 ## Affected versions
 
-- **Affected:** the 2026.8.2 alpha line, and 2026.8.2 when installed over an
-  earlier install that was itself unhealthy. The stuck state is rare and tied
-  to the moment the network extension is replaced or re-enabled — most updates
-  and installs on these versions complete normally.
-- **Fixed:** releases after 2026.8.2 close this from three directions. The
-  install flow no longer restarts the network filtering while the installer's
+- **Stuck network extension.** Affected: the 2026.8.2 alpha line, and 2026.8.2
+  when installed over an earlier install that was itself unhealthy. Releases
+  after 2026.8.2 no longer restart the network filtering while the installer's
   temporary safety hold is active (the restart was what created the stuck
-  state). If the stuck state ever occurs anyway, AgenShield now detects it
-  within about two minutes — including the silent variant its earlier checks
-  could not see — using a built-in connectivity probe that tells "stuck" apart
-  from "offline", and recovers on its own: it restarts the network filtering,
-  then replaces the network extension entirely, and as a last resort stands
-  the network filtering down so the Mac stays online. The stuck state also
-  shows plainly in the AgenShield status and diagnostics instead of reporting
-  healthy.
+  state), and they detect this variant within about two minutes and recover on
+  their own.
+- **Name resolution stops.** Affected: updates to 2026.11.2 and earlier, on
+  Macs that also run other endpoint-security products with a network filter and
+  a VPN or zero-trust client that handles DNS. These versions do **not** detect
+  this variant: AgenShield keeps reporting healthy, so restart the Mac (or turn
+  the network extension off as above). Detection is added in a release after
+  2026.11.2; the release notes say which.
+
+What the newer versions do when names stop resolving:
+
+- AgenShield checks, in the first minutes after its network filtering restarts,
+  that names still resolve and that connections still complete.
+- If they stop, it restarts its network filtering **once**. Network filtering
+  is off for a few seconds while it restarts, then comes back on by itself;
+  nothing else is turned off. To confirm it is back on, open **System Settings →
+  Network → VPN & Filters** and check that the AgenShield filter shows
+  **Enabled**, or run `agenshield doctor`.
+- If names still do not resolve a minute after that restart — or the network
+  filtering could not be restarted within a few minutes — AgenShield shows a
+  card and a notification asking you to restart the Mac, on every Mac, managed
+  or not.
+  The state shows plainly in the AgenShield status and diagnostics instead of
+  reporting healthy.
+- `agenshield upgrade` checks name resolution before it finishes. If lookups
+  fail, it warns instead of reporting a clean success: that AgenShield is
+  restoring the network, that the Mac needs a restart, or that lookups timed out
+  and `agenshield doctor` shows more.
 
 ## When to escalate
 
 Contact support with a [diagnostics
 bundle](../troubleshoot/collecting-diagnostics.mdx) if:
 
-- turning the network extension off does **not** restore connectivity — the
-  cause is then something other than AgenShield;
+- turning the network extension off, or restarting the Mac, does **not**
+  restore connectivity — the cause is then something other than AgenShield;
 - the stuck state returns on a version newer than the 2026.8.2 alpha line; or
 - you run other endpoint-security or VPN products alongside AgenShield and hit
   this repeatedly — the combination is exactly what support will want to see.
 
-The bundle records what the network extension was doing at the time, which
+If you can, collect the bundle **before** restarting: it records what the
+network extension and the Mac's name resolution were doing at the time, which
 determines the answer.

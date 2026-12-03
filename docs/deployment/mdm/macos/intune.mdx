@@ -1,0 +1,289 @@
+---
+title: "Deploy AgenShield with Microsoft Intune"
+sidebarTitle: Microsoft Intune
+icon: plug
+description: "Deploy AgenShield to Macs from Microsoft Intune by hand: the two profiles, the package as a macOS app with the lifecycle scripts or the install command as a shell script, a custom attribute for reporting, and a shell script that removes AgenShield."
+---
+
+Intune installs AgenShield best as a **macOS app (PKG)**: Intune reports the
+install itself, and the kit's pre-install script holds the install until the
+profiles are on the Mac, the ordering Intune does not provide. The install
+command as a **shell script** works too, when you would rather not upload each
+release.
+
+<Tip>
+  You can also let AgenShield create and maintain these objects in your tenant
+  with the [connected integration](../../../deployment/mdm/intune-integration.mdx). This page
+  is for setting them up yourself.
+</Tip>
+
+## Before you start
+
+- Macs with Apple silicon on macOS 14 or later, enrolled in Intune through
+  Automated Device Enrollment or user-approved enrollment.
+- The Intune management agent on the Macs: version **2308.006** or later for the
+  macOS app (PKG) type, and **2309.007** or later for its pre-install and
+  post-install scripts. Intune installs the agent the first time a Mac gets a
+  shell script or such an app.
+- From your campaign's MDM guide in the [Frontegg Portal](https://portal.frontegg.com),
+  with **Intune** chosen:
+  - the **permissions profile** (`permissions.mobileconfig`) and the
+    **enrollment profile** (`enrollment.mobileconfig`), for both routes;
+  - for the **Installer package** route: the
+    [MDM kit](../../../deployment/mdm/macos/lifecycle-scripts.mdx#get-the-scripts), which
+    holds the package and the scripts;
+  - for the **Install script** route: the install script.
+- If your tenant uses Multi-Admin Approval, each object below waits for approval
+  before it deploys.
+
+## 1. Add the profiles
+
+Create one custom profile for each file:
+
+1. **Devices → Manage devices → Configuration → Create → New policy**.
+2. Platform **macOS**, profile type **Templates → Custom**.
+3. Name it, for example `AgenShield Permissions`, and upload
+   `permissions.mobileconfig`.
+4. **Deployment channel: Device channel.**
+5. Assign it to your AgenShield device group.
+6. Repeat for `enrollment.mobileconfig`, named for example
+   `AgenShield Enrollment`, with the same channel and group.
+
+<Warning>
+  The deployment channel cannot be changed after you create a profile, and the
+  user channel breaks the extension and settings payloads. If you picked the
+  wrong one, delete that profile and create it again.
+</Warning>
+
+Check on a test Mac that both profiles installed:
+
+```bash
+sudo profiles show -type configuration | grep -i agenshield
+```
+
+## 2. Add AgenShield
+
+<Tabs sync={false}>
+  <Tab title="Package (recommended)" icon="package">
+    1. **Apps → macOS → Add → macOS app (PKG)**, and upload
+       `AgenShield-<version>-arm64.pkg` from the kit.
+    2. **Program**: paste the kit's
+       [pre-install script](../../../deployment/mdm/macos/lifecycle-scripts.mdx#pre-install)
+       into **Pre-install script** and its
+       [post-install script](../../../deployment/mdm/macos/lifecycle-scripts.mdx#post-install)
+       into **Post-install script**, unchanged.
+    3. **Detection rules**: included app bundle ID `com.frontegg.AgenShield`,
+       and **Ignore app version: Yes**. AgenShield updates itself; with **No**,
+       Intune installs the uploaded version again over every update.
+    4. **Assignments**: **Required**, to the same group as the profiles.
+
+    This route downloads nothing on the Mac, so it also suits Macs with no
+    internet access beyond your organization's AgenShield address.
+
+  </Tab>
+  <Tab title="Install command" icon="terminal">
+    1. **Devices → macOS → Shell scripts → Add**.
+    2. Upload the install script from your campaign's MDM guide:
+
+       ```bash
+       #!/bin/bash
+       script="$(curl -fsSL 'https://<your-backend-url>/resources/campaigns/v1/<campaign-token>/install.sh')" || exit
+       printf '%s\n' "$script" | bash
+       ```
+
+    3. **Run script as signed-in user: No.** That is the default.
+    4. **Max number of times to retry if script fails**: 3.
+    5. Assign it to the same group as the profiles.
+
+    <Warning>
+      With **Run script as signed-in user: Yes**, the script runs as a standard
+      user and cannot install the signed package: it stops at once, and the run
+      is reported as failed.
+    </Warning>
+
+    Paste the short script above, not the installer it downloads. It stays the
+    same across campaign edits and AgenShield releases.
+
+    What its result means is on
+    [Choose how to install](../../../deployment/mdm/macos/choose-a-route.mdx#what-its-result-means):
+    a green result means installed, enrolled **or** still enrolling.
+
+  </Tab>
+</Tabs>
+
+## 3. Where the kit's scripts go
+
+| Kit script                                                             | Intune field                                               | Setting                                                                        |
+| ---------------------------------------------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| [Install check](../../../deployment/mdm/macos/lifecycle-scripts.mdx#install-check) | None: Intune detects the app by its bundle ID              | For reports, the inventory check (below)                                       |
+| [Pre-install](../../../deployment/mdm/macos/lifecycle-scripts.mdx#pre-install)     | The app's **Pre-install script**                           | Unchanged                                                                      |
+| [Post-install](../../../deployment/mdm/macos/lifecycle-scripts.mdx#post-install)   | The app's **Post-install script**                          | Unchanged: Intune ignores its result                                           |
+| Pre-uninstall, uninstall, post-uninstall                               | None in the app: Intune has no uninstall assignment for it | Use [Remove](../../../deployment/mdm/macos/lifecycle-scripts.mdx#remove) as a shell script |
+| Uninstall check                                                        | None                                                       |                                                                                |
+
+A failing pre-install script marks the app as failed, and Intune tries the
+install again at later agent check-ins. Intune reports the app as installed
+whatever the post-install script returns, so read its verdict on the Mac (see
+[Verify](#5-verify)).
+
+## 4. Assign in the right order
+
+Intune has no ordering between a profile and an app, and Microsoft's guidance
+is to deploy the profile first. Assign both profiles, wait until they show as
+installed on a test Mac, then assign the app or the script.
+
+- With the package, the pre-install script holds the install until both
+  profiles are there, so an early attempt changes nothing and is tried again.
+- With the install command, the Mac enrolls in either order; a signed-in user
+  may see one approval notice when the command runs first.
+
+Nothing runs until the Mac's first agent check-in, which can take **up to 8
+hours**. The **Sync** device action refreshes the profile only. To make a test
+Mac check in now, open **Company Portal** on it, select the device, and choose
+**Check status**.
+
+## 5. Verify
+
+In Intune, the app (or the script) reports **Installed** (or **Success**) for the
+Mac. On the Mac:
+
+```bash
+sudo tail -n 20 /Library/Logs/agenshield-mdm.log                     # the kit scripts' decisions (package route)
+sudo profiles show -type configuration | grep -i agenshield          # both profiles are installed
+systemextensionsctl list | grep frontegg | grep "activated enabled"  # both extensions, after the first sign-in
+agenshield status                                                    # running and enrolled
+```
+
+The Intune management agent's own log is
+`/Library/Logs/Microsoft/Intune/IntuneMDMDaemon*.log`. The Mac appears under
+**Devices** in the Frontegg Portal within a few minutes.
+
+## Report on your fleet
+
+A **custom attribute** tells you, per Mac, whether AgenShield is `current`,
+`outdated`, `missing` or `damaged`:
+
+1. **Devices → macOS → Custom attributes → Add**.
+2. Upload the kit's
+   [inventory check](../../../deployment/mdm/macos/lifecycle-scripts.mdx#inventory-check)
+   (`variants/inventory-check.sh`), data type **String**.
+3. Assign it to your AgenShield group.
+
+Intune runs it about every 8 hours and shows the printed state per device. Set
+`MIN_VERSION` in the script to flag Macs below a version as `outdated`.
+
+## Remove AgenShield
+
+1. **Stop the install.** Remove the group from the app's **Required**
+   assignment, or the Mac from the group. Otherwise Intune installs AgenShield
+   again.
+2. **Run the removal.** **Devices → macOS → Shell scripts → Add**, upload the
+   kit's [remove script](../../../deployment/mdm/macos/lifecycle-scripts.mdx#remove)
+   (`variants/remove.sh`), **Run script as signed-in user: No**, retries **3**,
+   and assign it to a removal group with the Mac in it. Intune stops a script
+   after 60 minutes; the removal needs about 12 at most. The campaign's
+   uninstall script works here too; see
+   [Install and uninstall](../../../getting-started/install-and-uninstall.md#unattended-through-your-mdm).
+3. **Remove both profiles.** Take the Mac out of both profiles' assignments
+   (on a Mac with an older AgenShield profile, that profile's assignment).
+
+With AgenShield later than `2026.11.2`, steps 2 and 3 work in either order. With
+`2026.11.2` or earlier, remove the profiles first. The rule and why are on
+[Remove AgenShield](../../../deployment/mdm/macos/lifecycle-scripts.mdx#remove-agenshield).
+
+## Sign people in from the profile
+
+With **Intune** chosen in the Portal's MDM guide, the enrollment profile's
+`UserEmail` key carries `{{mail}}`. Intune fills it in with the email of the
+Mac's user when it delivers the profile
+([custom settings for Apple devices](https://learn.microsoft.com/en-us/intune/device-configuration/templates/configure-custom-settings-apple)).
+Intune has no variable for a Mac's name, so `DeviceName` is left out.
+
+It works only when all of these hold:
+
+- **The variable is exactly `{{mail}}`.** Intune's variables are case-sensitive
+  and Intune does not check them: `{{Mail}}` arrives on the Mac as plain text.
+- **It stays `{{mail}}`, not `{{userprincipalname}}`.** Both look like an email
+  address in
+  [Intune's list of variables](https://learn.microsoft.com/en-us/intune/app-management/configuration/configure-managed-ios),
+  but a user principal name is not always the person's email, and your
+  organization's rules and sign-ins use the email.
+- **The Mac has a primary user**, and that user has an email (`mail`) in
+  Microsoft Entra ID. A Mac enrolled without a user gets no email, and its
+  people sign in as usual.
+- **The enrollment profile uses the device channel**, as in
+  [step 1](#1-add-the-profiles).
+
+The [connected integration](../../../deployment/mdm/intune-integration.mdx) does not add
+`{{mail}}`: Macs it deploys do not sign in from the profile, and their people
+sign in from the AgenShield app.
+
+What the Mac does with the email, and how to check a Mac, is on
+[Sign people in from the profile](../../../deployment/mdm/macos/user-identity.mdx). If it
+does not work, see
+[The profile's email is not used](../../../troubleshoot/mdm-user-email-not-resolved.mdx).
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="The script or the app shows no status at all">
+    **Why:** the Intune management agent has not checked in yet, which can take
+    up to 8 hours after the first assignment.
+
+    **Fix:** on a test Mac, open **Company Portal**, select the device and choose
+    **Check status**. See
+    [The install script never runs](../../../troubleshoot/mdm-script-never-runs.mdx).
+
+  </Accordion>
+  <Accordion title="The app fails at every check-in">
+    **Why:** the pre-install script is waiting for the AgenShield profiles, or
+    the Mac is not supported. The reason is in `/Library/Logs/agenshield-mdm.log`.
+
+    **Fix:** assign both profiles to the same group, on the device channel. The
+    install runs at a later check-in.
+
+  </Accordion>
+  <Accordion title="Intune reinstalls AgenShield after it updates itself">
+    **Why:** the detection rule compares the app version.
+
+    **Fix:** set **Ignore app version** to **Yes**.
+
+  </Accordion>
+  <Accordion title="Installed, but the Mac never appears in the Frontegg Portal">
+    **Why:** the enrollment is pending or was refused. Intune does not show the
+    post-install script's warning.
+
+    **Fix:** read the post-install line in `/Library/Logs/agenshield-mdm.log`, or
+    run `agenshield status`. With the package, check that the enrollment
+    profile is installed: the package carries no token. See
+    [Install succeeds but the device never enrolls](../../../troubleshoot/install-succeeds-but-device-never-enrolls.mdx).
+
+  </Accordion>
+  <Accordion title="The app was assigned again after a removal, but AgenShield stays switched off">
+    **Why:** the removal ran while the AgenShield profiles were installed, so
+    the switched-off app is still on the Mac, and Intune's detection by bundle
+    ID finds it and installs nothing.
+
+    **Fix:** remove the AgenShield profiles too: macOS removes the extensions
+    and the app goes with them. Assign the profiles and the app again, and
+    Intune installs AgenShield at a later check-in.
+
+  </Accordion>
+  <Accordion title="The script fails at once with a root error">
+    **Why:** **Run script as signed-in user** is **Yes**.
+
+    **Fix:** set it to **No**.
+
+  </Accordion>
+</AccordionGroup>
+
+## Next
+
+<Columns cols={2}>
+  <Card title="Connected integration" icon="plug" href="../../../deployment/mdm/intune-integration.mdx">
+    Let AgenShield push campaigns to Intune for you.
+  </Card>
+  <Card title="Lifecycle scripts" icon="file-code" href="../../../deployment/mdm/macos/lifecycle-scripts.mdx">
+    What each kit script does.
+  </Card>
+</Columns>

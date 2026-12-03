@@ -1,0 +1,231 @@
+---
+title: "Sign people in from the profile"
+sidebarTitle: Sign people in
+icon: key-round
+description: "How the AgenShield enrollment profile can name each Mac's person with your MDM's own variable: the UserEmail and DeviceName keys, the variable each supported MDM uses, what AgenShield does with the email and when it ignores it, its limits, and how to check a Mac."
+---
+
+The AgenShield enrollment profile can name the person each Mac belongs to, so
+nobody has to sign in to AgenShield. Your MDM fills in each Mac's own value
+when it delivers the profile. It is optional: without it, people sign in from the
+AgenShield app as usual, and everything else works the same.
+
+The email is separate from everything else a deployment does. An email that
+is missing, unfilled or wrong never stops AgenShield from installing,
+registering with your organization, activating its extensions or receiving
+your policy. It only decides who the Mac counts as signed in as.
+
+## The two keys
+
+Both keys sit in the enrollment profile's settings, the preference domain
+`com.frontegg.AgenShield`. The permissions profile carries neither. On a Mac
+that runs an older all-in-one or token-free profile, they sit in that
+profile's settings. Both are optional strings, and each must hold your
+MDM's own **variable**, never a literal value: a literal email would name every
+Mac in the group as the same person.
+
+| Key          | Fill it with                                | What it does                                            |
+| ------------ | ------------------------------------------- | ------------------------------------------------------- |
+| `UserEmail`  | Your MDM's variable for the user's email    | Signs the Mac in as that person, with no sign-in page   |
+| `DeviceName` | Your MDM's variable for the computer's name | Names the Mac in the device list of the Frontegg Portal |
+
+What the keys look like in an enrollment profile downloaded for Jamf Pro:
+
+```xml
+<!-- Fragment, not a profile: two keys inside the AgenShield settings payload -->
+<key>UserEmail</key>
+<string>$EMAIL</string>
+<key>DeviceName</key>
+<string>$COMPUTERNAME</string>
+```
+
+## The variable for your MDM
+
+Choose your MDM in your campaign's MDM guide in the
+[Frontegg Portal](https://portal.frontegg.com) before you download the
+enrollment profile. Where AgenShield knows your MDM's variable, the enrollment
+profile already carries it. Where it does not, the profile carries neither key,
+and people sign in as usual.
+
+| MDM                                                                                               | `UserEmail`      | `DeviceName`    | What it needs                                                                                                                                                                                                   |
+| ------------------------------------------------------------------------------------------------- | ---------------- | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Microsoft Intune](../../../deployment/mdm/macos/intune.mdx#sign-people-in-from-the-profile), uploaded by you | `{{mail}}`       | Left out        | The variable in exactly this case, a primary user on the Mac, and an email (`mail`) for that user in Microsoft Entra ID                                                                                         |
+| [Intune connected integration](../../../deployment/mdm/intune-integration.mdx)                                | Left out         | Left out        | Nothing: the profile it pushes names nobody, so people sign in as usual                                                                                                                                         |
+| [Jamf Pro](../../../deployment/mdm/macos/jamf.mdx#sign-people-in-from-the-profile)                            | `$EMAIL`         | `$COMPUTERNAME` | An unsigned upload, at computer level, delivered after enrollment, and an email in the computer's User and Location inventory                                                                                   |
+| [Jamf Now](../../../deployment/mdm/macos/jamf.mdx#jamf-now)                                                   | Left out         | Left out        | Nothing: people sign in as usual                                                                                                                                                                                |
+| [Omnissa Workspace ONE UEM](../../../deployment/mdm/macos/workspace-one.mdx#sign-people-in-from-the-profile)  | `{EmailAddress}` | Left out        | The enrollment XML pasted as Custom Settings in a Device Profile, an enrolled user who has an email in Workspace ONE, and a check on a pilot Mac: Omnissa's list of lookup values does not name Custom Settings |
+| [JumpCloud](../../../deployment/mdm/macos/jumpcloud.mdx#sign-people-in-from-the-profile)                      | Left out         | Left out        | Optional: JumpCloud's own variable, once you have [checked it](#add-your-mdms-own-variable)                                                                                                                     |
+| [Mosyle](../../../deployment/mdm/macos/mosyle.mdx#sign-people-in-from-the-profile)                            | Left out         | Left out        | Optional: Mosyle's own variable, once you have [checked it](#add-your-mdms-own-variable)                                                                                                                        |
+| [Any other MDM](../../../deployment/mdm/macos/other-mdms.mdx#sign-people-in-from-the-profile)                 | Left out         | Left out        | Optional: your MDM's own variable, once you have [checked it](#add-your-mdms-own-variable)                                                                                                                      |
+
+Upload the enrollment profile downloaded for your MDM, never one downloaded for
+another:
+your MDM would deliver another MDM's variable as plain text, and the Mac would
+name nobody.
+
+### Add your MDM's own variable
+
+For an MDM with no variable in the table, add `UserEmail` yourself only when
+your MDM documents a variable that fills in **the email of the user assigned
+to the Mac** inside a custom profile delivered to the device:
+
+1. Open the enrollment profile downloaded for your MDM in a text editor.
+2. In the AgenShield settings payload (its `PayloadType` is
+   `com.frontegg.AgenShield`), add the `UserEmail` key with your MDM's
+   variable, as in the fragment above. Change nothing else.
+3. Check the file: `plutil -lint <file>` must say `OK`.
+4. Push it to a pilot Mac and [check what arrived](#check-a-mac). Expect a
+   real email address, not the variable.
+
+Put the key in the enrollment profile itself. A second profile that sets
+values in the same settings domain is not a supported way to deliver it. If the
+pilot Mac shows the variable unfilled or empty, take the key out again: people
+then sign in as usual.
+
+## Who the Mac counts as
+
+Three different things can look like "the user" of a Mac:
+
+- **The email your MDM assigned** (`UserEmail`): who your organization's
+  policy and the Frontegg Portal see on that Mac when nobody has signed in.
+- **A person's own sign-in** from the AgenShield app: always wins over the
+  profile's email.
+- **The local macOS account** AgenShield installs for, such as the one
+  `AGENSHIELD_TARGET_USER` names: only where AgenShield keeps its files. It is
+  never sent as a person. AgenShield never makes up an email from a local
+  account name, the computer's name or a domain.
+
+## What the Mac does with the email
+
+- **`UserEmail` holds a valid email address and nobody has signed in:** the
+  Mac counts as signed in as that person from the moment it enrolls.
+  The `User` line of `agenshield status` ends in `(from MDM)`, AgenShield shows no
+  sign-in page, and your organization's policy rules for that email apply.
+  Rules written for a user's id, role or group do not match, because there is
+  no sign-in to read them from.
+- **Someone signs in:** the sign-in wins. When they sign out, the Mac falls
+  back to the profile's email, not to the sign-in page.
+- **The email changes:** the Mac switches to the new person.
+- **The email is removed, or the enrollment profile is:** on a Mac enrolled
+  from a profile that carries the token (the enrollment profile or an
+  all-in-one profile), nothing changes. The Mac stays signed in as the last
+  person the profile named, until the profile names someone else or the Mac is
+  enrolled again.
+
+  The exception is a Mac
+  [enrolled with an explicit token](#macs-enrolled-with-an-explicit-token) that
+  takes its email from the older token-free profile. It uses only the email the
+  profile names at that moment, with no fallback to an earlier one. When the
+  `UserEmail` key goes, the profile goes, or the profile names another
+  campaign, the Mac drops the profile's user, ends that user's session with
+  your organization, and returns to the normal sign-in.
+
+- **The value is not usable:** the Mac keeps the normal sign-in, as if there
+  were no email.
+
+A value is usable when it is a string that, trimmed and lowercased, is an email
+address of at most 256 characters with no `$`, `{` or `}` in it. So a variable
+your MDM did not fill in (`{{mail}}`, `{EmailAddress}`, `$EMAIL`), an empty
+value, or anything that is not an email address is ignored. Your organization
+checks the email again, and never creates a person from a variable.
+
+`DeviceName` is ignored when it is still a variable, empty, or longer than 128
+characters. Without either key, nothing changes.
+
+## Macs enrolled with an explicit token
+
+A Mac enrolled with an explicit token (the install command's own token, a
+person running the command, `AGENSHIELD_ENROLL_FROM=campaign`, or
+`agenshield setup --token`) keeps the campaign that token chose, whatever
+profile arrives later. Whether it takes the profile's email depends on whether
+the profile carries a token:
+
+- **A profile that carries a token** (the enrollment profile
+  `enrollment.mobileconfig`, or the older all-in-one profile
+  `agenshield.mobileconfig`): when the profile's campaign belongs to your
+  organization, any campaign of it, the Mac takes the profile's email on its
+  next start, which includes an upgrade. Such a profile from another
+  organization is ignored. Releases up to `2026.10.4` ignore the profile on any
+  explicitly enrolled Mac until a full uninstall.
+- **The older token-free profile** (`deployment.mobileconfig`): only when the
+  profile names **exactly the campaign the Mac was enrolled into**. The token-free
+  profile of any other campaign, even one of your organization, leaves the Mac
+  on the normal sign-in, and restarting or upgrading the Mac does not change
+  that. Push the token-free profile of the campaign the Mac was enrolled with,
+  or enroll it again with the token of the profile's campaign. The email lasts
+  only while that profile carries it: unlike on a Mac enrolled from a profile,
+  removing `UserEmail` or the profile signs the Mac out of the profile's user
+  (see [What the Mac does with the email](#what-the-mac-does-with-the-email)).
+  Releases up to `2026.11.2` keep every explicitly enrolled Mac on the normal
+  sign-in whatever the token-free profile says.
+
+Either way, a profile from your organization still sets the trusted root the
+Mac uses, whichever of its campaigns the Mac is in.
+
+## What the email is not
+
+- **It is not a sign-in.** The email is your MDM's statement of who uses the
+  Mac. It carries no user id, role or group, and it proves nothing about who is
+  at the keyboard.
+- **It is checked only for being an email address**, not against your user
+  directory, so people who reach you through SSO with just-in-time provisioning
+  can be named before their first sign-in.
+- **An administrator on the Mac can change it.** Anyone with administrator
+  rights on a Mac can edit its managed preferences, and with them the email it
+  reports.
+
+## Check a Mac
+
+These commands only read. On the Mac:
+
+```bash
+agenshield status
+```
+
+A Mac that uses the profile's email shows a `User` line like this one:
+
+```text
+User           ✓ alice@example.com (from MDM)
+```
+
+`agenshield status 2>&1 | grep '(from MDM)'` prints that line and nothing else. Any
+other `User` line means a sign-in won (the line ends in `— logged in`), or the
+email was missing or not usable. AgenShield does not report an email it ignored, so read what your MDM
+installed:
+
+```bash
+sudo profiles show -type configuration | grep -i -E 'useremail|devicename'
+plutil -extract UserEmail raw '/Library/Managed Preferences/com.frontegg.AgenShield.plist'
+```
+
+- The first command reads the installed profiles. Run it with `grep` as shown:
+  the full output of the enrollment profile, or of an all-in-one profile,
+  includes the enrollment token, so never paste it into a ticket or a chat. Some MDMs, JumpCloud among them,
+  re-sign the profile and change its identifiers, so look for the keys, not for
+  an AgenShield identifier.
+- The second prints the value the Mac actually uses. It is personal data: read
+  it on the Mac, and do not copy it into tickets. A missing file is not proof
+  on its own that your MDM sent nothing; compare with the first command.
+
+Never edit that file to name someone: fix the value in your MDM and deliver the
+enrollment profile again.
+
+## When it does not work
+
+See [The profile's email is not used](../../../troubleshoot/mdm-user-email-not-resolved.mdx)
+for each stage at which an email can get lost, from the download to the Mac's
+sign-in. People can sign in from the AgenShield app while you fix it.
+
+On Windows, a Group Policy startup script signs people in instead; see
+[Sign people in with Group Policy](../../../deployment/mdm/windows/overview.mdx#sign-people-in-with-group-policy).
+
+## Next
+
+<Columns cols={2}>
+  <Card title="The AgenShield profiles" icon="file-badge" href="../../../deployment/mdm/macos/profile.mdx">
+    Every payload, and when to upload the enrollment profile again.
+  </Card>
+  <Card title="Enrolled devices" icon="laptop" href="../../../deployment/devices.mdx">
+    Where the email shows up once the Mac enrolls.
+  </Card>
+</Columns>

@@ -1,0 +1,214 @@
+---
+title: "Deploy AgenShield with Mosyle"
+sidebarTitle: Mosyle
+icon: square-terminal
+description: "Deploy AgenShield to Macs from Mosyle: the two profiles as custom profiles, then the install command as a Custom Command run as root, or the package. How to report on your fleet, remove AgenShield, and choose a variable before you sign people in from the profile."
+---
+
+Mosyle runs no scripts around a package, so it installs AgenShield best with
+the **install command**, run as a **Custom Command**. The command reports its
+own result. Where you cannot run a command, Mosyle can install the package
+instead.
+
+Roll out to a pilot group first, and run each check on this page on one of its
+Macs before you widen the assignment.
+
+## Before you start
+
+- Macs with Apple silicon on macOS 14 or later, enrolled in Mosyle through
+  Automated Device Enrollment or user-approved enrollment.
+- From your campaign's MDM guide in the [Frontegg Portal](https://portal.frontegg.com),
+  with **Mosyle** chosen:
+  - the **permissions profile** (`permissions.mobileconfig`) and the
+    **enrollment profile** (`enrollment.mobileconfig`), for both routes;
+  - for the **Install script** route: the install script;
+  - for the **Installer package** route: `AgenShield-<version>-arm64.pkg`.
+- For reporting and removal: the
+  [MDM kit](../../../deployment/mdm/macos/lifecycle-scripts.mdx#get-the-scripts), or the
+  two scripts copied from the Lifecycle scripts page.
+
+## 1. Add the profiles
+
+1. Add each profile in Mosyle as a **custom profile**, unmodified.
+2. Deliver them to the device (system) level, not to a user.
+3. Assign them to your AgenShield Macs.
+
+Check on a pilot Mac that both profiles installed with every payload (see
+[What the profile contains](../../../deployment/mdm/macos/profile.mdx#what-the-profile-contains)):
+
+```bash
+sudo profiles show -type configuration | grep -i agenshield
+sudo profiles show -type configuration -output stdout-xml | grep -E "PayloadType|AuthenticationMethod|NonRemovableFromUISystemExtensions"
+```
+
+A transparent proxy payload without its `AuthenticationMethod` makes macOS
+refuse the whole profile. See
+[Profile fails to install](../../../troubleshoot/mdm-profile-fails-to-install.mdx).
+
+## 2. Add AgenShield
+
+<Tabs sync={false}>
+  <Tab title="Install command (recommended)" icon="terminal">
+    1. Add a **Custom Command**, named for example `Install AgenShield`.
+    2. Paste the install script from your campaign's MDM guide:
+
+       ```bash
+       #!/bin/bash
+       script="$(curl -fsSL 'https://<your-backend-url>/resources/campaigns/v1/<campaign-token>/install.sh')" || exit
+       printf '%s\n' "$script" | bash
+       ```
+
+    3. Run it as **root**. The install command refuses to run as anyone else
+       and says so in its output, so the pilot Mac's first result tells you.
+    4. Run it once per Mac, and assign it only after the profiles (step 3).
+
+    The download and the install take a few minutes. What the command's result
+    means is on
+    [Choose how to install](../../../deployment/mdm/macos/choose-a-route.mdx#what-its-result-means):
+    a green result means installed, enrolled **or** still enrolling.
+
+  </Tab>
+  <Tab title="Package" icon="package">
+    1. Keep both profiles from step 1: the package carries no enrollment
+       token, so the enrollment profile must.
+    2. Add `AgenShield-<version>-arm64.pkg` in Mosyle as a package to install,
+       and assign it to the same Macs.
+
+    No kit scripts run around the package, so Mosyle reports only its own
+    install state. Read enrollment on the Mac or under **Devices** in the
+    Frontegg Portal. This route downloads nothing on the Mac.
+
+  </Tab>
+</Tabs>
+
+## 3. Run it in the right order
+
+Assign both profiles, check on a pilot Mac that they installed, then assign the
+install command or the package. If AgenShield installs first, the Mac still
+enrolls; a signed-in user may see one approval notice until the permissions
+profile arrives.
+
+## 4. Verify
+
+The command's results show its exit code and output per Mac:
+
+- `0`: AgenShield is installed. The Mac is enrolled **or its enrollment is
+  still pending**, as the output's last lines say.
+- `1`: the install failed, or your organization refused the enrollment. The
+  output names the reason.
+
+On the Mac:
+
+```bash
+sudo profiles show -type configuration | grep -i agenshield          # both profiles are installed
+systemextensionsctl list | grep frontegg | grep "activated enabled"  # both extensions, after the first sign-in
+agenshield status                                                    # running and enrolled
+```
+
+The Mac appears under **Devices** in the Frontegg Portal within a few minutes.
+
+## Report on your fleet
+
+1. Add a Custom Command, run as root, whose body is the kit's
+   [inventory check](../../../deployment/mdm/macos/lifecycle-scripts.mdx#inventory-check)
+   (`variants/inventory-check.sh`).
+2. Assign it to your AgenShield Macs, and run it on a schedule if your Mosyle
+   plan offers one.
+
+Each run's output is one word per Mac: `current`, `outdated`, `missing`,
+`damaged`, `uninstalling` or `upgrading`. Set `MIN_VERSION` in the script to
+flag Macs below a version as `outdated`.
+
+## Remove AgenShield
+
+1. **Stop the install.** Unassign the install command (or the package) from the
+   Mac, so a later run does not install AgenShield again.
+2. **Run the removal.** Add a Custom Command, run as root, whose body is the
+   kit's [remove script](../../../deployment/mdm/macos/lifecycle-scripts.mdx#remove)
+   (`variants/remove.sh`), and assign it to the Mac. It needs about 12 minutes
+   at most. The campaign's uninstall script works here too; see
+   [Install and uninstall](../../../getting-started/install-and-uninstall.md#unattended-through-your-mdm).
+3. **Remove both profiles.** Unassign both profiles from the Mac (on a Mac with
+   an older AgenShield profile, that profile), then check in **System Settings
+   → General → Device Management** on the Mac that they are gone.
+
+With AgenShield later than `2026.11.2`, steps 2 and 3 work in either order. With
+`2026.11.2` or earlier, remove the profiles first. The rule and why are on
+[Remove AgenShield](../../../deployment/mdm/macos/lifecycle-scripts.mdx#remove-agenshield).
+
+## Sign people in from the profile
+
+The enrollment profile downloaded with **Mosyle** chosen carries no
+`UserEmail`, so people sign in from the AgenShield app as usual. AgenShield does not fill in a Mosyle
+variable for you.
+
+To sign people in from the profile instead:
+
+1. In Mosyle's own documentation for your Mosyle product, find the variable
+   that fills in **the email of the user assigned to the Mac** inside a custom
+   profile delivered to the device. A variable that works only in commands or
+   scripts does not count.
+2. Add it as `UserEmail`, exactly as
+   [Add your MDM's own variable](../../../deployment/mdm/macos/user-identity.mdx#add-your-mdms-own-variable)
+   shows, and upload the enrollment profile as an update of its existing
+   profile.
+3. On a pilot Mac assigned to a user, check the installed value:
+
+   ```bash
+   plutil -extract UserEmail raw '/Library/Managed Preferences/com.frontegg.AgenShield.plist'
+   ```
+
+   It must print that user's email. It prints personal data: read it on the
+   Mac only.
+
+If it prints the variable itself, or nothing, Mosyle did not fill it in: take
+the key out again, and people sign in as usual. See
+[The profile's email is not used](../../../troubleshoot/mdm-user-email-not-resolved.mdx).
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="The command shows a non-zero result">
+    **Why:** the install failed, the command did not run as root, or your
+    organization refused the enrollment.
+
+    **Fix:** read the command's output: its last lines name the reason. See
+    [Install succeeds but the device never enrolls](../../../troubleshoot/install-succeeds-but-device-never-enrolls.mdx).
+
+  </Accordion>
+  <Accordion title="A command you wrote says command not found">
+    **Why:** it calls `agenshield` by name, and the command's environment does
+    not include its folder.
+
+    **Fix:** call it by its full path, `/Library/AgenShield/bin/agenshield`. The
+    kit's scripts already do.
+
+  </Accordion>
+  <Accordion title="The extensions ask the user for approval">
+    **Why:** AgenShield installed before the permissions profile, or the
+    profile was delivered to a user instead of the device.
+
+    **Fix:** deliver both profiles to the device and assign them first. See
+    [Extensions ask for approval although the profile is installed](../../../troubleshoot/extensions-ask-for-approval-with-profile-installed.mdx).
+
+  </Accordion>
+  <Accordion title="The command was stopped before it finished">
+    **Why:** the command ran out of time: the install and the removal each take
+    minutes.
+
+    **Fix:** run it again. For a removal, read
+    `/Library/Logs/agenshield-mdm.log` on the Mac first.
+
+  </Accordion>
+</AccordionGroup>
+
+## Next
+
+<Columns cols={2}>
+  <Card title="Choose how to install" icon="route" href="../../../deployment/mdm/macos/choose-a-route.mdx">
+    What the install command's result means.
+  </Card>
+  <Card title="Lifecycle scripts" icon="file-code" href="../../../deployment/mdm/macos/lifecycle-scripts.mdx">
+    The inventory check and the remove script.
+  </Card>
+</Columns>

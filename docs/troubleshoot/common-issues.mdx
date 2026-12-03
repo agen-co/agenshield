@@ -217,6 +217,11 @@ banner and continue.
 Newer releases no longer print the message when the device is already enrolled,
 and the remedy text leads with the status check instead of `--force`.
 
+If `agenshield status` reports **not enrolled** after a reinstall, the Mac's
+earlier registration was never released. Newer releases replace it on their own
+once it has been offline for 15 minutes and report that they are waiting until
+then; see [The sign-in link never appears](../troubleshoot/no-sign-in-link.mdx).
+
 ## After an upgrade something broke
 
 ```bash

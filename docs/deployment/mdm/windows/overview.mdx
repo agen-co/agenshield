@@ -11,7 +11,7 @@ then install AgenShield without putting the campaign token on the install comman
 line. No user needs to be signed in for the device to enroll.
 
 For the connected Intune path, see
-[Microsoft Intune](../../deployment/mdm/intune.mdx#windows-deployment). This guide covers
+[Microsoft Intune](../../../deployment/mdm/windows/intune.mdx). This guide covers
 manual Intune profiles, Group Policy, Configuration Manager, and other tools.
 With Group Policy, a startup script can also sign each person in, with no
 sign-in; see [Deploy with Group Policy](#deploy-with-group-policy).
@@ -27,7 +27,7 @@ sign-in; see [Deploy with Group Policy](#deploy-with-group-policy).
 ## Before you start
 
 - Windows 11 24H2 or later, x64, on devices supported by your management tool.
-- An [install campaign](../../deployment/campaigns.mdx), with its enrollment token and
+- An [install campaign](../../../deployment/campaigns.mdx), with its enrollment token and
   cloud URL copied from the Frontegg Portal.
 - Permission to deploy machine settings and install software as **SYSTEM** or
   an administrator. A user-scoped policy is not sufficient.
@@ -35,11 +35,11 @@ sign-in; see [Deploy with Group Policy](#deploy-with-group-policy).
   A bootstrap downloads the MSI at installation time; distributing an MSI
   directly avoids that download, but enrollment still needs cloud access. The
   hosts, TLS-inspection, and proxy requirements are in
-  [Windows network requirements](../../deployment/windows-network-requirements.mdx).
+  [Windows network requirements](../../../deployment/windows-network-requirements.mdx).
 - On a network that allows outbound traffic only to listed destinations, also
   allow the certificate authority hosts that Windows contacts over HTTP port 80
   to check certificate revocation, or connections stall and fail. The list is
-  in [Allowlist-only networks](../../deployment/windows-network-requirements.mdx#allowlist-only-networks).
+  in [Allowlist-only networks](../../../deployment/windows-network-requirements.mdx#allowlist-only-networks).
 - An IT policy that permits the signed AgenShield installer, installation
   script where used, and Microsoft-attested driver. Keep Secure Boot and your
   organization's Windows security controls enabled.
@@ -197,7 +197,7 @@ earlier `AgenShield-template.oma.json` export, with this LF text.
   Connected Intune sends the definition value with LF line endings. A
   connection whose **AgenShield Windows Policy Template** reports this error
   was set up before that change: run
-  [Check setup, then Repair](../../deployment/mdm/intune.mdx#keep-it-healthy) once.
+  [Check setup, then Repair](../../../deployment/mdm/intune-integration.mdx#keep-it-healthy) once.
   Check setup reports the template as out of date and Repair publishes the LF
   value. Until then the error remains, and enrollment is not affected.
 </Note>
@@ -291,7 +291,7 @@ driver returns `3010`: it succeeded and needs a restart. Complete the
 checks below, including that restart. MSI-property enrollment remains
 an alternative, but avoid it for fleets because of token exposure and because
 its secure enrollment handoff needs qualification on the Windows editions you
-use. See [Windows install warnings](../../troubleshoot/windows-install-warnings.mdx).
+use. See [Windows install warnings](../../../troubleshoot/windows-install-warnings.mdx).
 
 ## 3. Detect and verify the deployment
 
@@ -510,7 +510,7 @@ installed signed bootstrap must be present, and the download and signature
 checks still apply.
 A restart-required result is not the same as a completed restart; schedule the
 restart through your IT process. The bootstrap does not downgrade a newer
-installation. See [Update limitations](../../troubleshoot/windows-install-warnings.mdx#update-limitations).
+installation. See [Update limitations](../../../troubleshoot/windows-install-warnings.mdx#update-limitations).
 
 For the signed unattended bootstrap, uninstall uses the installed MSI's current
 product identity rather than a fixed ProductCode:
@@ -534,7 +534,7 @@ package again.
 
 ## Troubleshooting
 
-- [Installed but not enrolled](../../troubleshoot/install-succeeds-but-device-never-enrolls.mdx#windows-managed-installations)
-- [Windows device not protected after an Intune push](../../troubleshoot/windows-intune-device-not-protected.mdx)
-- [Windows installation, policy blocks, certificates, and updates](../../troubleshoot/windows-install-warnings.mdx)
-- [Collecting diagnostics](../../troubleshoot/collecting-diagnostics.mdx)
+- [Installed but not enrolled](../../../troubleshoot/install-succeeds-but-device-never-enrolls.mdx#windows-managed-installations)
+- [Windows device not protected after an Intune push](../../../troubleshoot/windows-intune-device-not-protected.mdx)
+- [Windows installation, policy blocks, certificates, and updates](../../../troubleshoot/windows-install-warnings.mdx)
+- [Collecting diagnostics](../../../troubleshoot/collecting-diagnostics.mdx)

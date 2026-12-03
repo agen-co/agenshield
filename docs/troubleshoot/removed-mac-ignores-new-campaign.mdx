@@ -1,0 +1,133 @@
+---
+title: A Removed Mac Does Not Come Back After a New Campaign
+sidebarTitle: Removed Mac Ignores New Campaign
+icon: user-x
+description: Why a Mac you removed in the Frontegg Portal still shows "This device was removed" after you pushed a new campaign's configuration profile, which profile brings it back, and how to recover it on earlier versions.
+---
+
+You removed one or more Macs in the Frontegg Portal. Later you created a campaign
+and pushed its configuration profile to the same Macs through your MDM. The Macs
+still show:
+
+> This device was removed from your organization
+
+and no new device appears for them in the Frontegg Portal.
+
+## What it means
+
+A removed Mac stays removed until something it trusts tells it to come back. The
+configuration profile that was on the Mac when you removed it must never bring it
+back: if it did, removing a device would last only until the background service
+next read its profile, about a minute. So AgenShield treats that profile's
+campaign as removed along with the Mac.
+
+On versions up to and including `2026.11.1`, AgenShield went further: a removed
+Mac ignored **every** campaign in its profile, new ones included. Pushing a new
+campaign's profile could not bring it back, whatever campaign it named.
+
+## What state the Mac is in
+
+Exactly what [This Device Was Removed](../troubleshoot/device-removed.mdx) describes:
+AgenShield is installed but is not protecting anything, and nothing on the Mac is
+blocked. Waiting changes nothing on the affected versions.
+
+## Which profile brings a removed Mac back
+
+From the first release after `2026.11.1`, a removed Mac follows its profile to a
+campaign only when **all** of these hold:
+
+- the campaign belongs to **your organization**, on the same AgenShield server;
+- the campaign was **created after** you removed the Mac;
+- it is not the campaign the Mac was removed from, and it has not been revoked;
+- the profile carries the campaign's enrollment token. That is the
+  **enrollment profile** (`enrollment.mobileconfig`), or the older **all-in-one
+  profile** (`agenshield.mobileconfig`): the token-free profile
+  (`deployment.mobileconfig`) carries no token, so on its own it cannot bring a
+  removed Mac back.
+
+The Mac checks within about a minute of the profile changing. It registers again,
+waits for your organization's current policy, and only then starts enforcing.
+Until then it stays unprotected, exactly as it was.
+
+A campaign that existed before the removal, the campaign the Mac was removed from,
+or another organization's campaign never brings it back. In those cases, use one
+of the recovery options below.
+
+## How to confirm it
+
+1. On the Mac, open the AgenShield dashboard. A removed Mac shows the message
+   above.
+2. In the Frontegg Portal, open the new campaign. A Mac that came back appears as
+   a new device under it. A Mac that did not come back shows no new device, even
+   though the campaign shows the profile was downloaded.
+3. Check which profile the Mac received:
+
+   ```bash
+   sudo profiles show -type configuration | grep -i agenshield
+   ```
+
+   If the Mac holds only the token-free profile, there is no token for it to
+   follow.
+
+## How to recover
+
+Use **any one** of these:
+
+<Steps>
+  <Step title="Enter the new campaign's token on the Mac">
+    Paste the token into the field on the AgenShield dashboard or in the menubar
+    panel. This works on every version, whatever profile the Mac holds.
+  </Step>
+  <Step title="Or run the new campaign's install command">
+    On the affected versions, run it while the Mac's profile does **not** yet carry
+    the new campaign's token: either the old profile is still installed, or the
+    token-free profile is. If the profile already carries the new token, the
+    installer treats it as the profile's own token and does not use it to bring
+    back a removed Mac.
+  </Step>
+  <Step title="Or uninstall and reinstall">
+    Run the campaign's uninstall script, then deploy AgenShield again as usual.
+  </Step>
+</Steps>
+
+On fixed versions, pushing a new campaign's enrollment profile (or all-in-one
+profile) is enough, as described above.
+
+## Keep one copy of each AgenShield profile per Mac
+
+Change the campaign by **editing the existing profile object** in your MDM, or
+unassign the old profile **before** you assign the new one. With the two
+profiles, that is the enrollment profile's object; the permissions profile
+stays as it is.
+
+Every campaign's enrollment profile has the same identifier,
+`com.frontegg.AgenShield.managed-enrollment`. Every all-in-one profile has
+`com.frontegg.AgenShield.complete-profile`, and every token-free profile has
+`com.frontegg.AgenShield.install-profile`, which the permissions profile and
+`approval.mobileconfig` share. A new campaign's profile therefore replaces the
+old one of the same kind on the Mac. If you then unassign the old object, your MDM removes the profile with that
+identifier, which is the one the Mac now has, and the security extensions ask
+for approval again.
+
+Moving between the token-free and the all-in-one profile, or from the
+all-in-one profile to the two profiles, is different: the identifiers differ,
+so a Mac given the new one before the old one goes holds both, and removing
+either then also removes the extension approval the other carries. Unassign the
+old profile first, as
+[Move a Mac to the two profiles](../deployment/mdm/macos/profile.mdx#move-a-mac-to-the-two-profiles)
+shows. See
+[Extensions ask for approval although the profile is installed](../troubleshoot/extensions-ask-for-approval-with-profile-installed.mdx),
+and [Duplicate filter entries](../troubleshoot/duplicate-filter-entries.mdx) for two
+copies installed at once.
+
+## When to escalate
+
+Contact support if a Mac on a fixed version still shows the removal message more
+than 15 minutes after an enrollment profile (or all-in-one profile) for a
+campaign you created after the removal has landed on it. Include a diagnostics bundle from that Mac
+([Collecting diagnostics](../troubleshoot/collecting-diagnostics.mdx)).
+
+| Version  | Behaviour                                                                                          |
+| -------- | -------------------------------------------------------------------------------------------------- |
+| Affected | `2026.11.1` and earlier: a removed Mac ignores every campaign in its profile                       |
+| Fixed in | The first release after `2026.11.1`: a new campaign of your organization brings a removed Mac back |

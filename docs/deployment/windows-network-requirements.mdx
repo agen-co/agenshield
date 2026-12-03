@@ -208,36 +208,160 @@ Windows Update, distribute the root certificates as Microsoft describes in
 
 ### Governed agents in enforce mode
 
-<Warning>
-  **Known limitation.** In enforce mode, a governed agent reaches only the
-  destinations its rules allow, and on Windows that includes the certificate
-  authority hosts its programs contact to check revocation. When a governed
-  agent, or a program it starts, connects over HTTPS to a destination its rules
-  allow, Windows checks that destination's certificate from inside the same
-  program. If the authority's revocation hosts are not also allowed for the
-  agent, the check is blocked and the HTTPS connection fails, although the
-  destination itself is allowed. `curl.exe` reports exit code 35 and
-  `CRYPT_E_REVOCATION_OFFLINE`. Allowing these hosts on your firewall does not
-  help, because the agent's own rules block them.
-</Warning>
+In enforce mode, a governed agent reaches only the destinations its rules
+allow, and on Windows that includes the certificate authority hosts its
+programs contact to check revocation. When a governed agent, or a program it
+starts, connects over HTTPS to a destination its rules allow, Windows checks
+that destination's certificate from inside the same program. If the agent
+cannot reach the revocation hosts of that certificate on port 80, the check
+cannot complete and the HTTPS connection fails, although the destination
+itself is allowed: `curl.exe` reports exit code 35 and
+`CRYPT_E_REVOCATION_OFFLINE`. Allowing the host on your firewall does not
+help, because the agent's own rules block it.
 
 The failure appears in programs that check revocation, such as `curl.exe` and
 Git for Windows. It does not occur in monitor mode, where connections outside
 an agent's rules are recorded, not blocked.
 
-To work around it, add a **Network** grant to the agent's rule in the Frontegg
-Portal that allows the destination's revocation hosts on port 80, next to the
-grant that allows the destination itself. See
-[Policies](../configuration/policies.mdx). For example, the current certificates
-name:
+There are two ways to let these checks complete:
 
-| Destination                    | Revocation hosts to allow on port 80                                                                |
+- Turn on [certificate revocation access](#certificate-revocation-access) for
+  your organization. It covers the public certificate authorities that most
+  developer destinations use.
+- Allow the revocation hosts of specific destinations in the agent's rules.
+  See
+  [Adding revocation hosts for other certificate authorities](#adding-revocation-hosts-for-other-certificate-authorities).
+
+#### Certificate revocation access
+
+From the first release after `2026.11.2`, an administrator can let every
+governed agent whose network access AgenShield restricts reach the revocation
+hosts of the public certificate authorities listed in the next section, over
+HTTP on TCP port 80 only. To do so, in the Frontegg Portal open **AgenShield >
+Enforcement > All agents**, and in the **Network** section turn on **Windows
+certificate revocation access**, then confirm. The setting is saved at once
+and reaches each device at its next policy sync. Revocation checks for
+certificates from these authorities then complete with no other change to
+your policy.
+
+The setting is **off by default**. While it is off, HTTPS programs inside
+governed agents that check revocation, such as `curl.exe` and Git for Windows,
+can fail with the revocation-offline error above in enforce mode, unless the
+agent's rules allow the revocation hosts of the destination themselves.
+
+<Warning>
+  **Weigh the trade-off before you turn it on.** The listed revocation hosts
+  are served by large content delivery networks. Their shared servers also
+  serve many unrelated websites and pick the website by the host name each
+  request names, which plain HTTP sends unprotected. Allowing these hosts on
+  port 80 therefore also lets a governed agent reach other websites served by
+  the same content delivery networks over plain HTTP. This is why the setting
+  is off by default. Turn it on when failed revocation checks in governed
+  agents cost your organization more than that additional access.
+</Warning>
+
+<Warning>
+  **Known limitation.** With the setting on, a certificate from another
+  authority, or from a new issuing certificate whose revocation host is not
+  listed below, can still fail its revocation check for a governed agent in
+  enforce mode. With the setting off, and on `2026.11.2` and earlier, this
+  happens for every certificate authority. See
+  [Adding revocation hosts for other certificate authorities](#adding-revocation-hosts-for-other-certificate-authorities).
+</Warning>
+
+#### Revocation hosts the setting allows
+
+With the setting on, governed agents can reach exactly these host names, each
+on TCP port 80 only, in addition to what their rules allow. They are the
+revocation hosts named by the certificates of widely used developer
+destinations, such as AI services, package registries and source hosting
+sites:
+
+- **Let's Encrypt:** `x1.c.lencr.org`, `x2.c.lencr.org`, `ye.c.lencr.org`,
+  `ye1.c.lencr.org`, `ye2.c.lencr.org`, `yr.c.lencr.org`, `yr1.c.lencr.org`,
+  and `yr2.c.lencr.org`.
+- **Google Trust Services:** `c.pki.goog`, `crl.pki.goog`, and `ocsp.pki.goog`.
+- **DigiCert, and Microsoft's TLS certificates:** `crl3.digicert.com`,
+  `ocsp.digicert.com`, `oneocsp.microsoft.com`, `www.microsoft.com`, and
+  `crl2.microsoft.com`.
+- **Amazon Trust Services:** `crl.r2m01.amazontrust.com`,
+  `ocsp.r2m01.amazontrust.com`, `crl.r2m04.amazontrust.com`,
+  `ocsp.r2m04.amazontrust.com`, `crl.rootca1.amazontrust.com`,
+  `ocsp.rootca1.amazontrust.com`, `crl.rootg2.amazontrust.com`, and
+  `ocsp.rootg2.amazontrust.com`.
+- **GlobalSign:** `crl.globalsign.com`, `ocsp.globalsign.com`, and
+  `ocsp2.globalsign.com`.
+- **Sectigo:** `crl.sectigo.com`, `ocsp.sectigo.com`, `crl.usertrust.com`, and
+  `ocsp.usertrust.com`.
+
+Hosts that serve only issuer certificates, such as `i.pki.goog` or
+`crt.sectigo.com`, are not included: a server normally sends its issuer
+certificates itself. On an allowlist-only network, your firewall must allow
+these hosts as well; see [Allowlist-only networks](#allowlist-only-networks).
+
+This also holds when the agent's rules block every destination they do not
+list: these hosts are exempt from that block on port 80. A block rule that
+names one of these hosts still applies to it. The exemption is not made when
+one of the agent's block rules for a specific destination has a priority at or
+below that block's, and for an agent in monitor or audit mode it leaves out
+`www.microsoft.com`; those hosts then stay blocked until your policy allows
+them.
+
+**Coverage, measured on 22 November 2026.** Of 92 widely used developer
+destinations sampled, 89 need no revocation host outside this list. The three
+that do use certificates from issuing authorities not listed: `bitbucket.org`
+(an Amazon issuing certificate other than those above), `get.helm.sh`
+(GeoTrust), and `open-vsx.org` (Certainly). Across the web, the listed
+authorities issue the certificates of about 96% of HTTPS websites, by
+[W3Techs market share](https://w3techs.com/technologies/overview/ssl_certificate).
+Authorities not covered include GoDaddy (about 4%) and smaller regional
+authorities. A certificate authority can start issuing from a new certificate
+with a new revocation host at any time; until a later release lists that host,
+allow it as described next.
+
+#### Adding revocation hosts for other certificate authorities
+
+While [certificate revocation access](#certificate-revocation-access) is off,
+on `2026.11.2` and earlier, or for a destination whose certificate authority is
+not listed above, allow the destination's revocation hosts for the governed
+agent yourself:
+
+1. **Find the hosts.** On the device, run the commands in
+   [Find the revocation hosts of a destination](#find-the-revocation-hosts-of-a-destination)
+   for the destination. For each certificate in the chain, `certutil` lists its
+   issuer (AIA), CRL distribution point (CDP) and OCSP addresses. Note the host
+   name of every `http://` address, for example `crl.example-ca.com` and
+   `ocsp.example-ca.com`.
+2. **Allow each exact host on port 80.** In the Frontegg Portal, add a
+   **Network** grant to the agent's rule, next to the grant that allows the
+   destination itself, with one host and port pattern per host:
+   `crl.example-ca.com:80`, `ocsp.example-ca.com:80`. See
+   [Policies](../configuration/policies.mdx#2-add-grants).
+
+<Note>
+  Name every host exactly. A wildcard such as `*.example-ca.com:80` is not
+  enough for these checks: the program connects to the revocation host
+  directly, and AgenShield matches such a direct connection to an exact host
+  name only. Do not allow port 80 for every host either: allow only the hosts
+  the certificates name. The trade-off described in
+  [Certificate revocation access](#certificate-revocation-access) applies to
+  each host you allow: when a content delivery network serves it, the grant
+  also reaches other websites on that network over plain HTTP.
+</Note>
+
+For example, with certificate revocation access off, or on `2026.11.2` and
+earlier, the current certificates name:
+
+| Destination                    | Revocation and issuer hosts to allow on port 80                                                     |
 | ------------------------------ | --------------------------------------------------------------------------------------------------- |
 | `api.anthropic.com`            | `c.pki.goog` and `i.pki.goog`                                                                       |
 | `github.com`, `api.github.com` | `ocsp.sectigo.com`, `crl.sectigo.com`, `crt.sectigo.com`, `ocsp.usertrust.com`, `crl.usertrust.com` |
 
-For any other destination, list its hosts as described in
-[Find the revocation hosts of a destination](#find-the-revocation-hosts-of-a-destination).
+When a host cannot be allowed, a program's own option to skip the revocation
+check for one command still works around the failure, for example
+`curl.exe --ssl-no-revoke`, or `git -c http.schannelCheckRevoke=false` for Git
+for Windows. That command then cannot detect a revoked certificate, so prefer
+the grant, and do not turn the check off device-wide.
 
 ## TLS inspection
 
@@ -283,10 +407,10 @@ destinations directly.
 ## Next
 
 <Columns cols={2}>
-  <Card title="Windows MDM deployment" icon="monitor-cog" href="../deployment/mdm/windows.mdx">
+  <Card title="Windows MDM deployment" icon="monitor-cog" href="../deployment/mdm/windows/overview.mdx">
     Enrollment policy, the signed installer, and verifying a device.
   </Card>
-  <Card title="Microsoft Intune" icon="plug" href="../deployment/mdm/intune.mdx#windows-deployment">
+  <Card title="Microsoft Intune" icon="plug" href="../deployment/mdm/windows/intune.mdx">
     The connected Intune path for Windows.
   </Card>
 </Columns>

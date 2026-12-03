@@ -2,7 +2,7 @@
 title: "The sign-in link never appears"
 sidebarTitle: 'No sign-in link'
 icon: unlink
-description: What it means when AgenShield says it could not return a sign-in link, why waiting does not help, and how to get the Mac registered with your organization again.
+description: What it means when AgenShield says it could not return a sign-in link, when the Mac replaces its previous registration on its own, and how to get it registered with your organization again.
 ---
 
 You try to sign in from the AgenShield menubar and see:
@@ -56,9 +56,12 @@ there:
 - The registration was replaced from elsewhere, which leaves the original
   registration on the Mac pointing at something that no longer exists.
 
-Because releasing a registration requires the credentials that are now gone,
-this Mac cannot resolve the situation on its own. An administrator has to
-release it.
+Releasing a registration requires the credentials that are now gone. From the
+release that carries the automatic replacement (below), a Mac installed by your
+organization's installer or management profile **replaces its own previous
+registration** once that registration has been offline for 15 minutes; until
+then it reports that it is waiting. On earlier versions, and where the
+replacement cannot run (see below), an administrator has to release it.
 
 <Note>
   On affected versions the installer may have reported `Enrollment succeeded`
@@ -80,6 +83,40 @@ Under `Cloud`, a Mac in this state reports **not enrolled**. If it reports
 
 ## How to recover
 
+### Wait for the automatic replacement
+
+When the Mac was installed by your organization's installer or management
+profile, the background service asks your organization to replace the
+registration it cannot use. Your organization refuses while that registration
+was seen in the last 15 minutes, so a Mac reinstalled right after it was removed
+waits, and retries on its own:
+
+```bash
+agenshield status
+```
+
+reports `Waiting to replace this Mac's previous registration (it must be
+offline for 15 minutes)`, and `agenshield status --json` reports
+`identity.enrollmentBlocker` `previous-registration-active`. Nothing has to be
+done: the Mac enrolls on its own once the previous registration has been offline
+for 15 minutes.
+
+The replacement does not run, and an administrator releases the record as below,
+when:
+
+- the token came from a per-user hand-off, or `agenshield setup --token` was run
+  without `sudo`;
+- the Mac's hardware identifier could not be read;
+- the Mac already replaced a registration of its hardware in the last 6 hours.
+  Two machines that share a hardware identifier, such as cloned virtual
+  machines, would otherwise keep replacing each other; `agenshield status`
+  names this case. Give each machine its own hardware identifier.
+
+The replacement only ever applies to the same hardware in the same organization
+as the token: another organization's registration is never touched.
+
+### Release it in the Frontegg Portal
+
 <Note>
   From 2026.9.1 the Mac shows this state directly: the AgenShield dashboard
   displays an enrollment screen with a field for a token instead of a sign-in
@@ -88,7 +125,8 @@ Under `Cloud`, a Mac in this state reports **not enrolled**. If it reports
   enrollment — no terminal needed.
 </Note>
 
-An administrator needs to do the following:
+To release the record at once, or when the replacement does not run, an
+administrator does the following:
 
 1. Open the Frontegg Portal and go to **Devices**.
 2. Find this Mac and **revoke** it. If the list looks empty, filter by the
@@ -100,17 +138,20 @@ step is needed. Sign-in works normally once the Mac is registered.
 
 <Warning>
   Do not use the `--force` option to work around this without revoking first. It
-  replaces whichever registration currently holds this Mac's slot — and if that
-  registration belongs to a healthy Mac, that other machine loses its connection
-  to your organization and needs a full reinstall to recover.
+  asks for the same replacement, for whichever registration currently holds this
+  Mac's slot — and if that registration belongs to another Mac that was offline
+  for 15 minutes, that other machine loses its connection to your organization
+  and needs a full reinstall to recover.
 </Warning>
 
 ## When to escalate
 
-Contact support if, after revoking and reinstalling:
+Contact support if:
 
-- `agenshield status` still reports **not enrolled**, or
-- the install reports that the device is already registered.
+- the Mac still reports that it is waiting to replace its previous registration
+  more than 30 minutes after the previous installation was removed, or
+- after revoking and reinstalling, `agenshield status` still reports **not
+  enrolled**, or the install reports that the device is already registered.
 
 Attach a diagnostics bundle — see
 [Collecting diagnostics](../troubleshoot/collecting-diagnostics.mdx).
@@ -121,6 +162,10 @@ Attach a diagnostics bundle — see
 
 **Fixed:** not yet released. This page will name the first release carrying the
 fix once it ships.
+
+**Automatic replacement of the previous registration:** not yet released. This
+page will name the first release carrying it once it ships. Until then, release
+the record in the Frontegg Portal.
 
 In the fixed versions the install fails loudly instead of reporting success, and
 names the revoke-then-reinstall remedy directly in the installer output. Where it

@@ -1,0 +1,237 @@
+---
+title: "Choose how your MDM installs AgenShield"
+sidebarTitle: Choose how to install
+icon: route
+description: "The three ways an MDM can install AgenShield on a Mac (the install command, the full package and the bootstrap package), the two profiles every one of them needs, which one to use with your MDM, and what each one's result in your MDM means."
+---
+
+Your MDM can install AgenShield three ways. All three end in the same state:
+the same signed app, the same approvals from the permissions profile, the same
+silent install. They differ in what your MDM uploads, what it can report, and
+whether the Mac downloads anything. In your campaign's MDM guide, the install
+command is the **Install script** route, and both packages are the **Installer
+package** route.
+
+## The three ways
+
+|                                     | Install command                                                      | Full package                                            | Bootstrap package                                            |
+| ----------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------ |
+| **What your MDM runs**              | A short root script from your campaign                               | The signed `AgenShield-<version>-arm64.pkg`             | A small signed package that downloads the full one           |
+| **Profiles it needs**               | The permissions profile and the enrollment profile                   | The permissions profile and the enrollment profile      | The permissions profile and the enrollment profile           |
+| **Enrollment token lives in**       | The enrollment profile, on every Mac at rest, and the command        | The enrollment profile, on every Mac at rest            | The enrollment profile, on every Mac at rest                 |
+| **Rotating a campaign**             | Change the command, and upload the new campaign's enrollment profile | Upload the new campaign's enrollment profile            | Upload the new campaign's enrollment profile                 |
+| **A new AgenShield release**        | Nothing, unless the campaign pins a version                          | Upload the new package, or let AgenShield update itself | Nothing: it installs the campaign's pinned or latest version |
+| **Your MDM reports**                | The command's exit code                                              | Its own install state, plus the lifecycle scripts       | Its own install state                                        |
+| **Downloads AgenShield on the Mac** | Yes                                                                  | No                                                      | Yes, from `assets.frontegg.com`                              |
+
+Every way needs the Mac to reach your organization's AgenShield address: that
+is where it enrolls and receives your policy. Only the full package installs
+without downloading anything, so it suits Macs that can reach nothing else.
+
+The [lifecycle scripts](../../../deployment/mdm/macos/lifecycle-scripts.mdx) wrap the full
+package: they tell your MDM when a Mac needs it, hold the install until it can
+run silently, and remove AgenShield again.
+
+## The two profiles, on every route
+
+Every way takes the same two profiles from your campaign's MDM guide:
+**Download the profiles**, then **Upload both as custom profiles**, on the
+device channel, not the user channel. On Workspace ONE, the guide gives the
+enrollment profile as the **enrollment XML**, to paste into a Device Profile's
+**Custom Settings** instead of uploading a file; see
+[Workspace ONE](../../../deployment/mdm/macos/workspace-one.mdx#1-add-the-profiles).
+
+| Profile                                              | Carries                                                                                                                        | Upload it again                                     |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------- |
+| **Permissions profile** (`permissions.mobileconfig`) | The approvals: system extensions, network content filter, transparent proxy, notifications, background items, Full Disk Access | Rarely: it carries no token, address or certificate |
+| **Enrollment profile** (`enrollment.mobileconfig`)   | The settings, the enrollment token, the network inspection root certificates, and your MDM's email variables                   | When the token or the root certificate changes      |
+
+The permissions profile never changes, so macOS never applies it again and
+AgenShield's extensions are not restarted. When the token or the certificate
+changes, you upload only the enrollment profile, and the extensions keep
+running. The enrollment profile carries the token, so share it only with your
+MDM administrators. Details are on
+[The AgenShield profiles](../../../deployment/mdm/macos/profile.mdx#the-two-profiles).
+
+Per Mac: **the two profiles and one installer.** Never push them next to the
+all-in-one profile (`agenshield.mobileconfig`) or the token-free profile
+(`deployment.mobileconfig`): the permissions profile carries the same approvals
+as both, and two copies naming the same extension behave unpredictably.
+
+Macs that already run the all-in-one or the token-free profile keep working,
+and nothing forces a change. To move one:
+
+- **From the token-free profile:** add the enrollment profile of the **same
+  campaign**, then, right after, upload the permissions profile as an
+  **update** of the existing token-free profile object. They share an
+  identifier, so macOS replaces it in place, and the extensions restart once.
+  While both are on the Mac they set the same settings to the same values, so
+  the overlap does no harm. Never overlap profiles of different campaigns: they
+  set different `CampaignId` values. See
+  [Move a Mac to the two profiles](../../../deployment/mdm/macos/profile.mdx#move-a-mac-to-the-two-profiles).
+- **From the all-in-one profile:** remove it, then add both profiles. The
+  extensions restart once.
+
+The Intune [connected integration](../../../deployment/mdm/intune-integration.mdx) still
+pushes the all-in-one profile. Never also push the two profiles to the Macs it
+covers.
+
+## Which way for your MDM
+
+Use the package where your MDM can run scripts around it, and the install
+command where it cannot. Every row takes the same two profiles.
+
+| MDM                                                  | Use                                                                                                                            |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| [Microsoft Intune](../../../deployment/mdm/macos/intune.mdx)     | The full package as a macOS app (PKG), with the pre-install and post-install scripts. Or the install command as a shell script |
+| [Jamf Pro](../../../deployment/mdm/macos/jamf.mdx)               | The full package in a policy, with the pre-install and post-install scripts. Or the install command as a policy script         |
+| [Jamf Now](../../../deployment/mdm/macos/jamf.mdx#jamf-now)      | The full package as a custom app, with no scripts                                                                              |
+| [Workspace ONE](../../../deployment/mdm/macos/workspace-one.mdx) | The full package as an internal app, with all seven lifecycle scripts. Or the install command as a script                      |
+| [JumpCloud](../../../deployment/mdm/macos/jumpcloud.mdx)         | The install command, as a command                                                                                              |
+| [Mosyle](../../../deployment/mdm/macos/mosyle.mdx)               | The install command, as a Custom Command. Or the full package, with no scripts                                                 |
+| [Any other MDM](../../../deployment/mdm/macos/other-mdms.mdx)    | The package if your MDM runs scripts around a package; the install command if it does not                                      |
+
+The Intune [connected integration](../../../deployment/mdm/intune-integration.mdx) pushes
+the full package with the all-in-one profile for you.
+
+## The install command
+
+Copy the install script from your campaign's MDM guide in the Frontegg Portal
+and run it from your MDM as a **root** shell script:
+
+```bash
+#!/bin/bash
+script="$(curl -fsSL 'https://<your-backend-url>/resources/campaigns/v1/<campaign-token>/install.sh')" || exit
+printf '%s\n' "$script" | bash
+```
+
+- Run it as `root`, which is what MDM script runners do by default. With nobody
+  at a terminal, the script works out which signed-in user the Mac belongs to,
+  installs for that user, and hands the files back to them.
+- It downloads the whole installer before it runs anything. The one-line
+  `curl … | bash` command for a single Mac exits `0` when the download fails,
+  so in an MDM it would report success for a Mac that installed nothing.
+- Give it a generous timeout: the download and the install take a few minutes.
+
+### What its result means
+
+| Exit code    | Means                                                                                                                                                                                                                              |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0`          | AgenShield is installed (or a newer AgenShield was kept). The Mac is enrolled, **or its enrollment is still pending**: waiting for the profile, or for an answer from your organization                                            |
+| `1`          | The install failed (not Apple silicon, macOS older than 14, no release, a failed download or signature check, the installer), or your organization **refused** the enrollment: an invalid, revoked or another organization's token |
+| Another code | The script could not be downloaded, and nothing ran. That is curl's own code                                                                                                                                                       |
+
+A green result therefore means AgenShield is installed, not that the Mac
+enrolled. Confirm enrollment under **Devices** in the Frontegg Portal, or on
+the Mac:
+
+```bash
+agenshield status
+```
+
+To see why a Mac is not enrolled, run `agenshield status --json` and read
+`identity.enrollmentBlocker`:
+
+- `enrollment-refused`: your organization refused the token.
+  `identity.enrollmentRefusal.reason` says why: `campaign-not-found`,
+  `campaign-revoked`, `other-tenant` (the campaign belongs to another
+  organization), `invalid-token` or `refused`. Fix the campaign in the Frontegg
+  Portal; the Mac tries again on its own.
+- `transient-failure`: the Mac could not reach your organization yet. It tries
+  again on its own.
+
+A Mac that is already enrolled stays in its earlier campaign when a new
+campaign's token is refused, so `identity.enrolled` alone reads `true`. Read
+`identity.lastClaim.status` too: `refused` (with `reason`) means the new
+campaign refused the Mac, `applied` that it moved.
+
+### Unattended options
+
+Set these on the `bash` that runs the script. Most rollouts need none of them;
+the full list with defaults is in
+[Install and uninstall](../../../getting-started/install-and-uninstall.md#running-it-unattended).
+
+| Variable                      | Use it when                                                                                                                                                                                                                                                                                                                                                              |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `AGENSHIELD_TARGET_USER`      | The Mac has several accounts and you want to name the one AgenShield installs for                                                                                                                                                                                                                                                                                        |
+| `AGENSHIELD_INSTALL_NO_START` | You do not want the script to run its own start step. Set it to `1`. The package the script installs starts the service itself, so this only skips the script's follow-up check                                                                                                                                                                                          |
+| `AGENSHIELD_INSTALL_SILENT`   | The install must not open a window in front of the user. Set it to `1`: everything installs and starts, the AgenShield app window stays closed, and the menu bar icon still appears. The campaign's **Silent install** setting does the same through the profile                                                                                                         |
+| `AGENSHIELD_ENROLL_FROM`      | The Mac already has a profile that carries a token (the enrollment profile or the all-in-one profile) and you want to choose which campaign enrolls it, whatever runs the script: `campaign` (this command's) or `profile` (the profile's). See [Which campaign the Mac joins](#which-campaign-the-mac-joins). Any other value stops the install before anything changes |
+
+```bash
+#!/bin/bash
+script="$(curl -fsSL 'https://<your-backend-url>/resources/campaigns/v1/<campaign-token>/install.sh')" || exit
+printf '%s\n' "$script" | AGENSHIELD_INSTALL_SILENT=1 bash
+```
+
+### Which campaign the Mac joins
+
+- With **no profile that carries a token** (no AgenShield profile, or the
+  token-free profile), the command's token decides the campaign.
+- With a **profile that carries a token** already on the Mac (the enrollment
+  profile or the all-in-one profile), from any campaign, who runs the command
+  decides:
+  - **Your MDM runs it** (no terminal): the command does not enroll on its own.
+    The profile decides the campaign, as it does for the package.
+  - **A person runs it in Terminal** (with or without `sudo`): the command's
+    campaign enrolls the Mac, even one the profile already enrolled, and the
+    profile does not move it back. The install prints which campaign won.
+  - **`AGENSHIELD_ENROLL_FROM`** on the `bash` that runs the script decides
+    instead, for automation: `campaign` or `profile`. Any other value stops the
+    install before anything changes.
+
+  Up to `2026.11.2` the command's token was always used. For a while after it,
+  the profile decided even when a person ran the command; run the command again
+  to enroll such a Mac in the command's campaign.
+
+- From the first release after `2026.11.2`, a Mac the command's token enrolled
+  also signs in as the user the profile names: from the enrollment profile or an
+  all-in-one profile of any campaign of your organization, and from the
+  token-free profile only when it names the very campaign whose token enrolled
+  the Mac. See
+  [Macs enrolled with an explicit token](../../../deployment/mdm/macos/user-identity.mdx#macs-enrolled-with-an-explicit-token).
+
+## The full package
+
+Push the signed package with the **two profiles**. The package carries no
+enrollment token; the enrollment profile does. Your MDM reports the install
+through its own software inventory, and nothing is downloaded on the Mac.
+
+| The package exits non-zero when                                                           | It exits `0`, but check the Mac, because                                                                                            |
+| ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| macOS refuses it (older than macOS 14, or not Apple silicon), or the install itself fails | The package finishes before enrollment does: the profile may arrive later, and the Mac then enrolls on its own within a few minutes |
+
+The [post-install script](../../../deployment/mdm/macos/lifecycle-scripts.mdx#post-install)
+reports the enrollment to your MDM. Get the package from your campaign's MDM
+guide, or at its fixed address:
+
+```text
+https://assets.frontegg.com/agenshield/v<version>/AgenShield-<version>-arm64.pkg
+```
+
+## The bootstrap package
+
+A small signed package, under 1 MB, that downloads the full installer on the
+Mac, checks its signature and SHA-256, and installs it. It installs the version
+the campaign pins, or the latest release, and never downgrades. Use it when
+your MDM limits package size or you do not want to upload each release; the
+Macs need to reach `assets.frontegg.com`. Pair it with the two profiles, like
+the full package.
+
+## If nobody is signed in
+
+Installing at the login window or during Setup Assistant is supported.
+AgenShield installs, enrolls and starts straight away. Extension approval
+completes at the first sign-in, and so does network inspection. See
+[Network inspection is not active after a managed install](../../../troubleshoot/network-inspection-not-active-after-managed-install.mdx).
+
+## Next
+
+<Columns cols={2}>
+  <Card title="The AgenShield profiles" icon="file-badge" href="../../../deployment/mdm/macos/profile.mdx">
+    The two profiles, and what each payload approves.
+  </Card>
+  <Card title="Lifecycle scripts" icon="file-code" href="../../../deployment/mdm/macos/lifecycle-scripts.mdx">
+    The scripts around the package.
+  </Card>
+</Columns>

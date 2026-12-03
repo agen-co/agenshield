@@ -68,17 +68,28 @@
           "deployment/campaigns",
           "getting-started/install-and-uninstall",
           {
-            "group": "MDM deployment",
-            "icon": "building-2",
+            "group": "MDM on macOS",
+            "icon": "apple",
             "pages": [
-              "deployment/mdm/overview",
-              "deployment/mdm/intune",
-              "deployment/mdm/windows",
-              "deployment/mdm/jamf",
-              "deployment/mdm/other",
-              "deployment/mdm/package-scripts"
+              "deployment/mdm/macos/overview",
+              "deployment/mdm/macos/choose-a-route",
+              "deployment/mdm/macos/profile",
+              "deployment/mdm/macos/user-identity",
+              "deployment/mdm/macos/lifecycle-scripts",
+              "deployment/mdm/macos/intune",
+              "deployment/mdm/macos/jamf",
+              "deployment/mdm/macos/workspace-one",
+              "deployment/mdm/macos/jumpcloud",
+              "deployment/mdm/macos/mosyle",
+              "deployment/mdm/macos/other-mdms"
             ]
           },
+          {
+            "group": "MDM on Windows",
+            "icon": "monitor",
+            "pages": ["deployment/mdm/windows/overview", "deployment/mdm/windows/intune"]
+          },
+          "deployment/mdm/intune-integration",
           "deployment/endpoint-security-interoperability",
           "deployment/windows-network-requirements",
           "deployment/devices",
@@ -108,17 +119,22 @@
         "pages": [
           "troubleshoot/common-issues",
           "troubleshoot/mdm-profile-fails-to-install",
+          "troubleshoot/mdm-user-email-not-resolved",
           "troubleshoot/mdm-script-never-runs",
           "troubleshoot/extension-approval-never-appears",
+          "troubleshoot/extensions-ask-for-approval-with-profile-installed",
           "troubleshoot/shield-degraded-appears-briefly",
           "troubleshoot/extension-self-disabled",
           "troubleshoot/service-offline-after-wake",
+          "troubleshoot/service-not-running-after-managed-install",
+          "troubleshoot/mdm-removes-and-reinstalls-agenshield",
           "troubleshoot/dashboard-stuck-connecting-after-managed-install",
           "troubleshoot/enforcement-off-after-reinstall",
           "troubleshoot/mac-shows-unprotected",
           "troubleshoot/restart-recommended",
           "troubleshoot/secret-found-in-skill",
           "troubleshoot/device-removed",
+          "troubleshoot/removed-mac-ignores-new-campaign",
           "troubleshoot/remote-command-never-runs",
           "troubleshoot/device-shows-drifted",
           "troubleshoot/device-reappears-after-update",
@@ -145,6 +161,7 @@
           "troubleshoot/agent-tools-hang-after-sleep",
           "troubleshoot/certificate-issues",
           "troubleshoot/claude-code-settings-warning",
+          "troubleshoot/claude-code-settings-file-replaced",
           "troubleshoot/old-company-message-in-claude-code",
           "troubleshoot/app-offers-to-install-an-agent",
           "troubleshoot/setting-still-applied-after-allow",
@@ -169,11 +186,39 @@
   "redirects": [
     {
       "source": "/getting-started/mdm-deployment-guide",
-      "destination": "/deployment/mdm/overview"
+      "destination": "/deployment/mdm/macos/overview"
     },
     {
       "source": "/mdm-deployment-guide",
-      "destination": "/deployment/mdm/overview"
+      "destination": "/deployment/mdm/macos/overview"
+    },
+    {
+      "source": "/deployment/mdm/overview",
+      "destination": "/deployment/mdm/macos/overview"
+    },
+    {
+      "source": "/deployment/mdm/package-scripts",
+      "destination": "/deployment/mdm/macos/lifecycle-scripts"
+    },
+    {
+      "source": "/deployment/mdm/workspace-one",
+      "destination": "/deployment/mdm/macos/workspace-one"
+    },
+    {
+      "source": "/deployment/mdm/other",
+      "destination": "/deployment/mdm/macos/other-mdms"
+    },
+    {
+      "source": "/deployment/mdm/jamf",
+      "destination": "/deployment/mdm/macos/jamf"
+    },
+    {
+      "source": "/deployment/mdm/intune",
+      "destination": "/deployment/mdm/intune-integration"
+    },
+    {
+      "source": "/deployment/mdm/windows",
+      "destination": "/deployment/mdm/windows/overview"
     },
     {
       "source": "/backend/:slug*",

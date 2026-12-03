@@ -1,0 +1,192 @@
+---
+title: "Deploy AgenShield with JumpCloud"
+sidebarTitle: JumpCloud
+icon: terminal
+description: "Deploy AgenShield to Macs from JumpCloud: the two profiles as custom configuration profile policies, the install command as a command, a command that reports AgenShield's state, and a command that removes it."
+---
+
+JumpCloud runs no scripts around a package, so it installs AgenShield with the
+**install command**, run as a JumpCloud command. The command reports its own
+result, and JumpCloud shows it per Mac.
+
+## Before you start
+
+- Apple silicon Macs on macOS 14 or later, enrolled in **JumpCloud MDM**, not
+  only the JumpCloud agent. The approvals in the permissions profile apply only
+  through MDM.
+- From your campaign's MDM guide in the [Frontegg Portal](https://portal.frontegg.com),
+  with **JumpCloud** chosen: the **permissions profile**
+  (`permissions.mobileconfig`), the **enrollment profile**
+  (`enrollment.mobileconfig`) and the install script.
+- For reporting and removal: the
+  [MDM kit](../../../deployment/mdm/macos/lifecycle-scripts.mdx#get-the-scripts), or the
+  two scripts copied from the Lifecycle scripts page.
+
+## 1. Add the profiles
+
+Create one policy for each profile:
+
+1. **Policy Management → macOS → MDM Custom Configuration Profile**.
+2. Upload `permissions.mobileconfig` and save the policy.
+3. Bind the policy to your AgenShield device group.
+4. Repeat for `enrollment.mobileconfig`.
+
+JumpCloud re-signs each profile and gives it its own identifier
+([custom configuration profiles](https://jumpcloud.com/support/create-mac-or-ios-mdm-custom-configuration-profile-policy)).
+AgenShield recognizes its profiles by what they contain, so that is safe. Look
+for the profiles by their names, not by an AgenShield identifier.
+
+Check on a test Mac that both profiles installed:
+
+```bash
+sudo profiles show -type configuration | grep -i agenshield
+```
+
+## 2. Add AgenShield
+
+1. **Device Management → Commands → +**, type **Mac**.
+2. Paste the install script from your campaign's MDM guide:
+
+   ```bash
+   #!/bin/bash
+   script="$(curl -fsSL 'https://<your-backend-url>/resources/campaigns/v1/<campaign-token>/install.sh')" || exit
+   printf '%s\n' "$script" | bash
+   ```
+
+3. **Run As**: `root`.
+4. **Timeout After**: `900` seconds. The download and the install take a few
+   minutes.
+5. Bind the command to the same device group.
+
+## 3. Where the kit's scripts go
+
+JumpCloud has no fields around a package, so the install check, pre-install
+and post-install scripts are not used: the install command does their job and
+reports one result.
+
+| Kit script                                                                 | JumpCloud object                   |
+| -------------------------------------------------------------------------- | ---------------------------------- |
+| [Inventory check](../../../deployment/mdm/macos/lifecycle-scripts.mdx#inventory-check) | A command, to report on your fleet |
+| [Remove](../../../deployment/mdm/macos/lifecycle-scripts.mdx#remove)                   | A command, to remove AgenShield    |
+
+## 4. Run it in the right order
+
+Let both profile policies apply before the install command runs: run the
+command on a schedule, or by hand, after the policies show as applied on the
+Mac. If the command runs first, the Mac still enrolls; a signed-in user may see
+one approval notice until the permissions profile arrives.
+
+## 5. Verify
+
+The command's result view shows its exit code and output per Mac:
+
+- `0`: AgenShield is installed. The Mac is enrolled **or its enrollment is
+  still pending**, as the output's last lines say.
+- `1`: the install failed, or your organization refused the enrollment. The
+  output names the reason.
+
+The full table is on
+[Choose how to install](../../../deployment/mdm/macos/choose-a-route.mdx#what-its-result-means).
+On the Mac:
+
+```bash
+sudo profiles show -type configuration | grep -i agenshield          # both profiles are installed
+systemextensionsctl list | grep frontegg | grep "activated enabled"  # both extensions, after the first sign-in
+agenshield status                                                    # running and enrolled
+```
+
+The Mac appears under **Devices** in the Frontegg Portal within a few minutes.
+
+## Report on your fleet
+
+1. **Device Management → Commands → +**, type **Mac**, **Run As** `root`.
+2. Paste the kit's
+   [inventory check](../../../deployment/mdm/macos/lifecycle-scripts.mdx#inventory-check)
+   (`variants/inventory-check.sh`).
+3. Bind it to your AgenShield group, and run it on a schedule.
+
+Each run's output is one word per Mac: `current`, `outdated`, `missing`,
+`damaged` or `uninstalling`. Set `MIN_VERSION` in the script to flag Macs below
+a version as `outdated`.
+
+## Remove AgenShield
+
+1. **Stop the install.** Unbind the install command from the Mac, or take the
+   Mac out of its group, so a scheduled run does not install AgenShield again.
+2. **Run the removal.** **Device Management → Commands → +**, type **Mac**,
+   **Run As** `root`, **Timeout After** `900` seconds, and paste the kit's
+   [remove script](../../../deployment/mdm/macos/lifecycle-scripts.mdx#remove)
+   (`variants/remove.sh`). Run it on the Mac. The campaign's uninstall script
+   works here too; see
+   [Install and uninstall](../../../getting-started/install-and-uninstall.md#unattended-through-your-mdm).
+3. **Remove both profiles.** Unbind both profile policies from the Mac (on a
+   Mac with an older AgenShield profile, that profile's policy).
+
+With AgenShield later than `2026.11.2`, steps 2 and 3 work in either order. With
+`2026.11.2` or earlier, remove the profiles first. The rule and why are on
+[Remove AgenShield](../../../deployment/mdm/macos/lifecycle-scripts.mdx#remove-agenshield).
+
+Deleting the command, or unbinding it, does not uninstall AgenShield. Only the
+removal command does.
+
+## Sign people in from the profile
+
+The enrollment profile downloaded with **JumpCloud** chosen carries no
+`UserEmail`:
+AgenShield knows no JumpCloud variable that fills in the assigned user's email
+inside a custom profile. People sign in from the AgenShield app as usual.
+
+A JumpCloud custom profile is a device-level policy that applies to every user
+of the Mac. A variable that works in a JumpCloud command is not evidence that
+it fills in a profile. If you add a variable of your own, follow
+[Add your MDM's own variable](../../../deployment/mdm/macos/user-identity.mdx#add-your-mdms-own-variable),
+and check the result on a pilot Mac by its value, not by the profile's
+identifier, which JumpCloud rewrites:
+
+```bash
+plutil -extract UserEmail raw '/Library/Managed Preferences/com.frontegg.AgenShield.plist'
+```
+
+It must print the user's email; it is personal data, so read it on the Mac
+only. If it prints the variable itself, or nothing, take the key out again. See
+[The profile's email is not used](../../../troubleshoot/mdm-user-email-not-resolved.mdx).
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="The command shows a non-zero result">
+    **Why:** the install failed, or your organization refused the enrollment.
+
+    **Fix:** read the command's output: its last lines name the reason. See
+    [Install succeeds but the device never enrolls](../../../troubleshoot/install-succeeds-but-device-never-enrolls.mdx).
+
+  </Accordion>
+  <Accordion title="Extensions ask for approval although the profile is installed">
+    **Why:** two profiles that approve AgenShield reached the Mac and one was
+    removed, or the Mac is enrolled in the JumpCloud agent but not in JumpCloud
+    MDM.
+
+    **Fix:** see
+    [Extensions ask for approval although the profile is installed](../../../troubleshoot/extensions-ask-for-approval-with-profile-installed.mdx).
+
+  </Accordion>
+  <Accordion title="The command never runs">
+    **Why:** the Mac is offline, or the command's time to live ran out before the
+    Mac checked in.
+
+    **Fix:** run the command again once the Mac is online. See
+    [The install script never runs](../../../troubleshoot/mdm-script-never-runs.mdx).
+
+  </Accordion>
+</AccordionGroup>
+
+## Next
+
+<Columns cols={2}>
+  <Card title="Choose how to install" icon="route" href="../../../deployment/mdm/macos/choose-a-route.mdx">
+    What the install command's result means.
+  </Card>
+  <Card title="Lifecycle scripts" icon="file-code" href="../../../deployment/mdm/macos/lifecycle-scripts.mdx">
+    The inventory check and the remove script.
+  </Card>
+</Columns>

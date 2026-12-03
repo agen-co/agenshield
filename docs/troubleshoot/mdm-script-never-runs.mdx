@@ -36,6 +36,15 @@ state. It is not evidence that anything is wrong.
   syncing a device will never make a pending script run.
 </Warning>
 
+<Note>
+  The steps below use Microsoft Intune, whose scripting agent is the slowest to
+  arrive. In Workspace ONE, a script runs at the Mac's next Intelligent Hub
+  check-in. In JumpCloud, a command runs as soon as the Mac's agent is online, and
+  its result view shows the exit code and output. With the package route, your
+  MDM reports the app's install status instead: see your MDM's page under
+  [MDM on macOS](../deployment/mdm/macos/overview.mdx#choose-your-mdm).
+</Note>
+
 ## Decide which problem you have
 
 | What the run status shows                            | What it means                                                                 | Go to                                                       |
@@ -119,9 +128,10 @@ confirm the script runs with root privileges before looking further.
   empty even though the script did run.
 </Note>
 
-Fix the setting, then force a check-in as above. The installer exits non-zero
-whenever the Mac does not finish enrolling, so once it does run, a green result
-means the device genuinely joined your fleet.
+Fix the setting, then force a check-in as above. Once it runs, a green result
+means AgenShield is installed and the Mac is enrolled or still enrolling; a
+refused enrollment exits non-zero. Confirm the Mac under **Devices** in the
+Frontegg Portal.
 
 ## Your MDM rejects the script
 

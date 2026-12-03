@@ -18,7 +18,7 @@ disk, and how to remove it completely.
   Setting up one Mac for the first time? Follow the
   [Quickstart](../getting-started/quickstart.md) instead — it covers install, the
   macOS approvals, and confirming the Mac is healthy, in order. Deploying to a
-  fleet? Use the [MDM guide](../deployment/mdm/overview.mdx).
+  fleet? Use the [MDM guide](../deployment/mdm/macos/overview.mdx).
 </Note>
 
 Installing does **not** enforce anything on its own. It enrolls the Mac and
@@ -55,7 +55,11 @@ The campaign-served installer script does the following:
    (or honors `--version`), then downloads the signed
    `AgenShield-<version>-arm64.pkg` from that release.
 3. Stages the enrollment token for the installer, so the package can enroll the
-   Mac without anyone typing anything in.
+   Mac without anyone typing anything in. On a Mac that already has an
+   AgenShield profile carrying a campaign token, who runs the command decides:
+   a person at a terminal gets the command's campaign, and your MDM gets the
+   profile's. See
+   [Which campaign the Mac joins](../deployment/mdm/macos/choose-a-route.mdx#which-campaign-the-mac-joins).
 4. Runs `sudo installer -pkg <pkg> -target /`. In an interactive terminal the
    install then hands off to a guided stepper that walks the three System
    Settings approvals — security extension, Full Disk Access, and network
@@ -77,29 +81,33 @@ A fleet deployment runs the same installer through the install script in your
 campaign's MDM guide in the Frontegg Portal. The script downloads the whole
 installer before running it, so a failed download fails the MDM job instead of
 reporting success. If you are rolling out to managed Macs, start at
-[MDM enrollment](../deployment/mdm/overview.mdx) — it covers the profile you push
+[MDM on macOS](../deployment/mdm/macos/overview.mdx): it covers the profile you push
 alongside it. What follows is the mechanism.
 
-MDM script runners execute it directly — JumpCloud Commands, Kandji custom
-scripts, Mosyle custom commands, Jamf policy scripts, Intune shell scripts. Run
-it as `root`,
-which is what those runners do by default. It detects that no terminal is
-attached, works out which signed-in user the Mac belongs to, installs for that
-user, and hands the files back to them. No wrapper is required, and it exits
-non-zero if the device does not finish enrolling, so your MDM's result view is
-trustworthy.
+MDM script runners execute it directly, such as Intune shell scripts or
+JumpCloud commands. Run it as `root`, which is what those runners do by default.
+It detects that no terminal is attached, works out which signed-in user the Mac
+belongs to, installs for that user, and hands the files back to them. No
+wrapper is required.
+
+It exits `0` once AgenShield is installed, **whether the Mac has enrolled or
+its enrollment is still pending**, and non-zero when the install fails or your
+organization refuses the enrollment. Confirm enrollment in the Frontegg Portal
+or with `agenshield status`. The full table is on
+[Choose how to install](../deployment/mdm/macos/choose-a-route.mdx#what-its-result-means).
 
 These variables tune that. All are optional; a normal rollout sets none.
 
-| Variable                      | Default            | What it does                                                                                                                                                                                                          |
-| ----------------------------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `AGENSHIELD_TARGET_USER`      | the signed-in user | Names the account to install for, when the Mac has several and inference would be a guess                                                                                                                             |
-| `AGENSHIELD_INSTALL_HEADLESS` | auto-detected      | `1` forces unattended mode instead of letting the installer detect it                                                                                                                                                 |
-| `AGENSHIELD_INSTALL_NO_START` | unset              | `1` skips the installer's own start step. On macOS the service still starts at the next boot, and on a package install it is already running by then — see the note below                                             |
-| `AGENSHIELD_INSTALL_SILENT`   | unset              | `1` (or `bash -s -- --silent`) installs, enrolls and starts everything without opening the AgenShield app window. The menu bar icon still appears. The Frontegg Portal's **Silent install** switch gives this command |
-| `AGENSHIELD_CLIENT_BETA`      | unset              | `true` installs from the beta channel                                                                                                                                                                                 |
-| `AGENSHIELD_CLIENT_ALPHA`     | unset              | `true` installs from the alpha channel. Outranks the beta setting                                                                                                                                                     |
-| `AGENSHIELD_PORT`             | `5200`             | The local port the health check probes                                                                                                                                                                                |
+| Variable                      | Default            | What it does                                                                                                                                                                                                                                                                                                             |
+| ----------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `AGENSHIELD_TARGET_USER`      | the signed-in user | Names the account to install for, when the Mac has several and inference would be a guess                                                                                                                                                                                                                                |
+| `AGENSHIELD_INSTALL_HEADLESS` | auto-detected      | `1` forces unattended mode instead of letting the installer detect it                                                                                                                                                                                                                                                    |
+| `AGENSHIELD_INSTALL_NO_START` | unset              | `1` skips the installer's own start step. On macOS the service still starts at the next boot, and on a package install the package has already started it — see the note below                                                                                                                                           |
+| `AGENSHIELD_INSTALL_SILENT`   | unset              | `1` (or `bash -s -- --silent`) installs, enrolls and starts everything without opening the AgenShield app window. The menu bar icon still appears. The Frontegg Portal's **Silent install** switch gives this command                                                                                                    |
+| `AGENSHIELD_ENROLL_FROM`      | who runs it        | On a Mac whose AgenShield profile carries a campaign token: `campaign` enrolls it in this command's campaign, `profile` leaves the profile's campaign in charge. Unset, a person at a terminal gets this command's campaign and an MDM run gets the profile's. Any other value stops the install before anything changes |
+| `AGENSHIELD_CLIENT_BETA`      | unset              | `true` installs from the beta channel                                                                                                                                                                                                                                                                                    |
+| `AGENSHIELD_CLIENT_ALPHA`     | unset              | `true` installs from the alpha channel. Outranks the beta setting                                                                                                                                                                                                                                                        |
+| `AGENSHIELD_PORT`             | `5200`             | The local port the health check probes                                                                                                                                                                                                                                                                                   |
 
 Set them at the top of the install script from your campaign's MDM guide:
 
@@ -115,16 +123,17 @@ printf '%s\n' "$script" | bash
   service itself. It does **not** hold the service back until you say so: the
   background service is registered to start at boot, so on the next restart it
   comes up regardless. And when the installer used the signed package — which it
-  does on any Mac that can reach the download — the service is already running by
-  the time the script would have checked the setting, so it changes nothing at
-  all. Use it when you do not want a service starting mid-provisioning; do not
-  rely on it to keep a Mac unprotected until a later step.
+  does on any Mac that can reach the download — the package starts the service
+  itself, so the setting only skips the script's follow-up start step (its
+  self-check and sign-in check). Use it when you do not want a service starting
+  mid-provisioning; do not rely on it to keep a Mac unprotected until a later
+  step.
 </Note>
 
 A script cannot grant the extension approvals or Full Disk Access — Apple accepts
-those only from an MDM. Push your organization's configuration profile alongside
+those only from an MDM. Push your organization's configuration profiles alongside
 the command, or somebody approves the extensions on each Mac by hand. See
-[MDM enrollment](../deployment/mdm/overview.mdx).
+[The AgenShield profiles](../deployment/mdm/macos/profile.mdx).
 
 ### Manual install
 
@@ -137,7 +146,13 @@ agenshield login   # optional — or sign in later from the AgenShield menubar
 `npx agenshield install` bootstraps a self-managed installation. On macOS it
 downloads the signed `.pkg` from the `agen-co/agenshield` GitHub Release and runs
 it. Given a backend URL and token, it enrolls the Mac exactly as the campaign
-install does.
+install does. That includes
+[which campaign the Mac joins](../deployment/mdm/macos/choose-a-route.mdx#which-campaign-the-mac-joins)
+when an AgenShield profile on it carries a campaign token: a run with no
+terminal, such as an SSH command or a configuration-management tool, leaves
+enrollment to the profile, even with `--token`. Set
+`AGENSHIELD_ENROLL_FROM=campaign` on such a run to enroll the Mac with this
+token instead.
 
 ### Windows
 
@@ -299,10 +314,25 @@ agenshield uninstall        # add --yes for scripted, non-interactive runs
 ```
 
 No `sudo` needed — the command asks for your administrator password itself.
-`agenshield uninstall` performs a complete, ordered rollback: it stops
-enforcement, removes the services and configuration AgenShield created,
-deactivates the system extensions, removes the AgenShield certificate from the
-system trust store, and forgets the installer receipts.
+Run it from Terminal or another standalone terminal. Inside an AI agent session,
+including the built-in terminal of an AI code editor, AgenShield refuses
+`uninstall` and the other commands that change or stop protection. Depending on
+where the refusal happens, either the command stops with an error in that
+terminal, or the security extension blocks it before it starts and the
+notification **AgenShield blocked a command** names the command and the session.
+Either way, run the command again from a standalone terminal.
+
+`agenshield uninstall` performs a complete, ordered removal: it stops
+enforcement, removes the services and configuration AgenShield created and the
+separate accounts it ran your agents under, deactivates the system extensions,
+removes the AgenShield certificate from the system trust store, and forgets the
+installer receipts.
+
+On macOS it does not undo, by itself, the changes protecting an agent made
+outside AgenShield's own files, such as a command AgenShield placed in front of
+an agent CLI, a block it added to a shell startup file, or the access it gave to
+your project folders. At the end it lists each of these as
+`restore <agent> settings manually: …`, so you can restore them by hand.
 
 Apps that were already open during uninstall (terminals, IDEs) still point at
 `~/.agenshield/ca-bundle.pem` until you restart them. So that they keep working
@@ -354,19 +384,43 @@ files too.
 
 Its exit code tells your MDM how it went:
 
-| Exit code | Meaning                                                                                                                                                          |
-| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `0`       | AgenShield is removed                                                                                                                                            |
-| `2`       | AgenShield is removed, but macOS still runs one of its system extensions. It goes when you remove the AgenShield configuration profile, or when the Mac restarts |
-| `1`       | The removal did not finish. Run it again                                                                                                                         |
-| Any other | The script could not be downloaded, so nothing was changed. Check the Mac's network and proxy, then run it again                                                 |
+| Exit code | Meaning                                                                                                                                                                                       |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0`       | AgenShield is removed                                                                                                                                                                         |
+| `2`       | AgenShield is removed, but macOS keeps one of its system extensions, switched off. It goes when you remove the AgenShield configuration profiles, or, on a Mac without them, when it restarts |
+| `3`       | Refused: nothing was changed. The output names the reason; fix it and run the script again                                                                                                    |
+| `1`       | The removal did not finish. Run it again                                                                                                                                                      |
+| Any other | The script could not be downloaded, so nothing was changed. Check the Mac's network and proxy, then run it again                                                                              |
 
-A failed download exits with curl's own code. Curl only rarely uses `1` or `2` (an unsupported protocol, or a
-failure to start), so if your MDM reports one of them and its log shows no AgenShield output, the script never ran.
+A failed download exits with curl's own code. Curl only rarely uses `1`, `2` or `3` (an unsupported protocol, a
+failure to start, or a malformed address), so if your MDM reports one of them and its log shows no AgenShield
+output, the script never ran.
 
-Then remove the AgenShield configuration profile from those Macs in your MDM.
+An MDM that runs scripts around the package can run the MDM kit's uninstall script instead, which reads the same
+result: see [Lifecycle scripts](../deployment/mdm/macos/lifecycle-scripts.mdx#uninstall).
+
 Uninstalling never removes a profile your MDM installed, and the root
 certificate that profile delivers stays trusted until the profile is removed.
+
+#### On a Mac your MDM manages
+
+With the AgenShield profiles installed, AgenShield's security extension and
+network extension are locked: nobody can turn them off in System Settings, and
+macOS asks for an administrator password before an uninstall may remove them.
+Removing the profiles switches them off and removes them without asking anyone.
+So the order depends on the version:
+
+- **Later than `2026.11.2`:** either order. The Frontegg Portal shows: stop
+  the install assignment, run the uninstall, then remove both profiles. An
+  uninstall while the profiles are installed leaves the extensions and the app
+  on the Mac, switched off, and they go when the profiles go (exit `2` above).
+- **`2026.11.2` or earlier:** remove the AgenShield configuration profiles
+  **first**, then run the uninstall. Update AgenShield before you remove the
+  profiles if you can, or the signed-in user may be asked to approve AgenShield
+  again.
+
+Your MDM's page shows how:
+[Remove AgenShield](../deployment/mdm/macos/lifecycle-scripts.mdx#remove-agenshield).
 
 ### Manual fallback
 
@@ -506,7 +560,15 @@ agenshield uninstall        # add --yes for scripted, non-interactive runs
 
 Run from a terminal that is not elevated, it stops with
 **Run it from an elevated (Administrator) terminal** and changes nothing. From
-an elevated terminal it removes AgenShield in this order:
+an elevated terminal it first checks that it can restore the agent CLIs of the
+user signed in to the device. That user is identified by their Windows account,
+not by their user name, so a name with spaces or longer than 20 characters is
+found correctly. If the check fails, for example because the AgenShield
+installation cannot read that user's agent setup, or because a user is signed
+in but cannot be identified (their profile cannot be read), the command stops
+before signing the device out: nothing is changed, the device stays in your
+organization, and the message names the problem and how to recover. Otherwise
+it removes AgenShield in this order:
 
 1. Signs the device out of your organization.
 2. Removes protection from your agents and restores your agent CLIs.
@@ -574,6 +636,10 @@ contact support.
 
 If it reports **restart Windows to finish** (Windows Installer exit code
 `3010`), restart to complete the removal.
+
+If a step after the sign-out fails, the command exits with code `1`, and its
+last message (with `--json`, a failure line) says whether the device was
+already signed out of your organization.
 
 If it reports that the AgenShield certificate is still trusted, run the
 campaign's Windows uninstall command (below) to remove it.

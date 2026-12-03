@@ -1,0 +1,271 @@
+---
+title: "The AgenShield profiles"
+sidebarTitle: The AgenShield profiles
+icon: file-badge
+description: "Reference for the two macOS configuration profiles your MDM pushes: what the permissions profile and the enrollment profile each carry, every payload and what it approves, which MDMs can sign people in from the enrollment profile, when to upload it again, and how Macs on an older profile move to the two."
+---
+
+Every Mac that runs AgenShield under an MDM gets **two** AgenShield
+configuration profiles from your campaign. The **permissions profile** approves
+what macOS would otherwise ask a person to approve. The **enrollment profile**
+tells AgenShield which organization and campaign it belongs to.
+
+Apple accepts these approval payloads **only from an MDM**: a profile someone
+double-clicks is refused. Only a Mac your organization manages can be approved
+silently.
+
+## The two profiles
+
+| Profile                                              | What it carries                                                                                                                                                                                                      | Upload it again                                                                                              |
+| ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| **Permissions profile** (`permissions.mobileconfig`) | The approvals: the system extensions, the network content filter, the transparent proxy, notifications, background items and Full Disk Access. No token, no address, no certificate and no MDM variable              | Rarely: a new token, setting or certificate does not change it                                               |
+| **Enrollment profile** (`enrollment.mobileconfig`)   | The settings (your AgenShield address, the campaign, your organization, the pinned version, **Silent install**), the enrollment token, the campaign's network inspection root certificates, and your MDM's variables | When the token, a setting or the root certificate changes. See [Upload it again when](#upload-it-again-when) |
+
+Every install route takes both profiles, the package and the install script
+alike. The package carries no enrollment token; the enrollment profile does.
+The install script carries the token in its address too, which does no harm.
+
+### Why two profiles
+
+macOS applies a profile update by removing every payload of the profile and
+installing the new one. When the profile that changes approves AgenShield's
+extensions, macOS turns them off and on again.
+
+The permissions profile carries nothing that changes, so macOS never applies it
+again and AgenShield's extensions keep running. Everything that changes is in
+the enrollment profile. When the token or the root certificate changes, you
+upload only the enrollment profile, and the permissions profile and the
+extensions stay as they are.
+
+### One set per Mac
+
+Per Mac: **the two profiles and one installer.**
+
+- Never push the two profiles next to the all-in-one or the token-free profile
+  (see [Existing deployments](#existing-deployments)). The permissions profile
+  carries the same approvals as both, and two installed copies naming the same
+  extension behave unpredictably.
+- Never push both the package and the install script.
+
+The permissions profile's identifier is
+`com.frontegg.AgenShield.install-profile`, the same as the token-free
+profile's. The enrollment profile's is
+`com.frontegg.AgenShield.managed-enrollment`. Each keeps its identifier in
+every campaign, so a new campaign's enrollment profile replaces an earlier
+campaign's on a Mac.
+
+<Note>
+  The enrollment profile carries the enrollment token on every route. macOS
+  writes it to `/Library/Managed Preferences`, which every local user can read,
+  for as long as the profile is installed. Share the enrollment profile only
+  with your MDM administrators. See
+  [Is the token a credential?](../../../deployment/campaigns.mdx#is-the-token-a-credential)
+</Note>
+
+## Get the profiles
+
+In the [Frontegg Portal](https://portal.frontegg.com), open your campaign's MDM
+guide, choose your MDM (**Jamf Pro**, **Jamf Now**, **Intune**, **Workspace
+ONE**, **JumpCloud**, **Mosyle** or **Other**), then the route: **Installer
+package** or **Install script**. Jamf Now offers only the package. The profile
+steps are the same for every MDM but Workspace ONE, on both routes:
+
+1. **Download the profiles**, with **Download permissions profile** and
+   **Download enrollment profile**. For Jamf Pro and Intune, the enrollment
+   profile already carries that MDM's variable for the user's email (see
+   [Sign people in from the profile](#sign-people-in-from-the-profile)). For
+   Jamf Now, JumpCloud, Mosyle and Other, it carries none.
+2. **Upload both as custom profiles**, on the device channel, not the user
+   channel.
+
+Workspace ONE is the one exception. Its step **Download the permissions profile
+and the enrollment XML** gives the permissions profile to upload, and the
+enrollment profile as the **enrollment XML** (`custom-settings.xml`, which
+carries Workspace ONE's email variable), to paste into a **Custom Settings**
+payload of a Device Profile. See
+[Workspace ONE](../../../deployment/mdm/macos/workspace-one.mdx#1-add-the-profiles).
+
+Upload the files as they are. Do not rebuild them in your MDM's own payload
+editors: the permissions profile already pairs every payload with the right
+extension identifiers, including the Full Disk Access grant. The one edit you
+may make is adding your MDM's own email variable to the enrollment profile, as
+[Add your MDM's own variable](../../../deployment/mdm/macos/user-identity.mdx#add-your-mdms-own-variable)
+shows. Jamf Pro asks you to choose between a signed and an unsigned upload; see
+[Jamf](../../../deployment/mdm/macos/jamf.mdx#1-choose-how-to-upload-the-profiles).
+
+## Upload it again when
+
+Only the enrollment profile is **specific to its campaign**: it names the
+campaign (`CampaignId`) and carries its token, its settings and, when the
+campaign has one, its network inspection root certificate. Upload a new
+enrollment profile when:
+
+- you **rotate** to a new campaign;
+- the campaign's network inspection **root certificate** changes (the Frontegg
+  Portal says so);
+- you change the campaign's **Silent install** setting;
+- you change which MDM the profile is downloaded for, or add your MDM's email
+  variable to it.
+
+Upload it as an **update** of the existing enrollment profile object. On
+Workspace ONE, paste the new enrollment XML into the enrollment profile's
+Custom Settings and select **Save & Publish**. macOS replaces the enrollment
+profile and leaves the permissions profile, and AgenShield's extensions,
+untouched.
+
+The permissions profile stays as it is. Upload it again only to replace one
+downloaded before a payload was added (see
+[What the profile contains](#what-the-profile-contains)). That update restarts
+AgenShield's extensions for a moment; current releases bring them back on their
+own.
+
+<Warning>
+  To replace a profile, **update** its profile object in your MDM. If a Mac
+  received two profiles that approve AgenShield's extensions, remove every
+  AgenShield profile from it, then assign the two profiles. Removing only one
+  of two copies also removes the extension approval the other carries. See
+  [Extensions ask for approval although the profile is installed](../../../troubleshoot/extensions-ask-for-approval-with-profile-installed.mdx).
+</Warning>
+
+Your MDM may treat an upload differently:
+
+- **Workspace ONE** refuses an upload whose identifier it already has. Upload a
+  new permissions file into the existing profile object instead, and change
+  the enrollment settings by pasting the new enrollment XML into their Custom
+  Settings. See
+  [Workspace ONE](../../../deployment/mdm/macos/workspace-one.mdx#replace-the-profile).
+- **JumpCloud** gives every uploaded profile its own identifier and re-signs
+  it. AgenShield recognizes its profiles by what they contain, so that is safe;
+  do not look for AgenShield's identifiers on those Macs.
+
+## What the profile contains
+
+You do not need this to deploy. It is here for security review.
+
+| Payload                        | In the              | What it does                                                                                                                                                                                                                         | Prompt it removes                                                                  |
+| ------------------------------ | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
+| **System extension policy**    | Permissions profile | Pre-approves the AgenShield security extension and network extension, and locks them: nobody can switch them off or remove them in System Settings                                                                                   | Extension approval dialogs                                                         |
+| **Web content filter**         | Permissions profile | Pre-approves the AgenShield network filter                                                                                                                                                                                           | The "Filter Network Content" consent dialog                                        |
+| **Transparent proxy**          | Permissions profile | Provides the AgenShield network proxy as a setting your organization manages                                                                                                                                                         | The "VPN is trying to modify your system settings" prompt AgenShield updates cause |
+| **Privacy preferences (PPPC)** | Permissions profile | Grants Full Disk Access to the security extension and to the AgenShield app                                                                                                                                                          | The Full Disk Access toggles                                                       |
+| **Notification settings**      | Permissions profile | Pre-enables AgenShield alerts                                                                                                                                                                                                        | The notification-permission prompt                                                 |
+| **Service management**         | Permissions profile | Manages the AgenShield background items so they cannot be switched off                                                                                                                                                               | The "Background Items Added" notice                                                |
+| **Settings**                   | Enrollment profile  | Your organization's AgenShield address, the campaign (`CampaignId`), the enrollment token (`CampaignToken`), whether the install is silent (`SilentInstall`), the pinned version if any, and your MDM's email variable if it has one | The window a first install opens, when the campaign is set to install silently     |
+| **Root certificate**           | Enrollment profile  | Only when the campaign has a network inspection root: one root certificate payload for each root the campaign trusts, and the settings pin their fingerprints                                                                        | The administrator prompt to trust the certificate                                  |
+
+The older all-in-one profile carries every one of these payloads in one
+profile. The older token-free profile carries them all, with no enrollment
+token in its settings.
+
+<Note>
+  The Full Disk Access payload is the one never to trim: without it a Mac
+  enrolls and reports healthy but cannot enforce file policy until someone
+  switches the grant on by hand.
+</Note>
+
+<Note>
+  **Why removal needs the profile's removal.** Because the system extension
+  policy locks the extensions, macOS lets an uninstall remove them only with an
+  administrator's password while the permissions profile (or an older
+  all-in-one or token-free profile) is installed. Removing that profile is the
+  one way to remove them that asks nobody. See
+  [Remove AgenShield](../../../deployment/mdm/macos/lifecycle-scripts.mdx#remove-agenshield).
+</Note>
+
+Profiles downloaded before the transparent-proxy payload was added do not
+carry it. Replace them: move the Mac to the two profiles (see
+[Move a Mac to the two profiles](#move-a-mac-to-the-two-profiles)). Each Mac
+that had set up its network proxy itself then removes that older setting once:
+on its own for an administrator, or through a **Remove old copy** button
+explained by a **One last approval for AgenShield** notification. See
+[VPN password prompt during an update](../../../troubleshoot/vpn-password-prompt-after-update.mdx).
+
+## Existing deployments
+
+The campaign's MDM guide no longer offers three older downloads. Their
+addresses keep working (see
+[Install Campaigns](../../../deployment/campaigns.mdx#for-a-managed-fleet)), and Macs that
+run them keep working. Nothing forces a change.
+
+| Older download                                                        | What it is                                                                                                                                                             |
+| --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **All-in-one profile** (`agenshield.mobileconfig`)                    | Every payload of both profiles in one profile, token included. Identifier `com.frontegg.AgenShield.complete-profile`. The Intune connected integration still pushes it |
+| **Token-free profile** (`deployment.mobileconfig`)                    | Every payload of both profiles except the token, paired with the install script. Identifier `com.frontegg.AgenShield.install-profile`                                  |
+| **Three-part set** (`enrollment`, `approval` and `pppc.mobileconfig`) | **Profile won’t install? Download it in three parts**, for finding a payload macOS refuses. `enrollment.mobileconfig` is now the enrollment profile                    |
+
+The [Intune connected integration](../../../deployment/mdm/intune-integration.mdx) still
+pushes the all-in-one profile, unchanged. Never also push the two profiles to
+the Macs it covers: their payloads name the same extensions, and duplicates
+behave unpredictably.
+
+### Move a Mac to the two profiles
+
+From the **token-free profile**:
+
+1. Add the enrollment profile of the **same campaign** as the token-free
+   profile.
+2. Right after, in the same session, upload the permissions profile as an
+   **update** of the existing token-free profile object. It has the same
+   identifier, so macOS replaces the token-free profile in place.
+   AgenShield's extensions restart once.
+
+Between the two steps the Mac holds both profiles. They set the same settings
+to the same values, so that overlap does no harm. Keep the order: removing the
+token-free profile first would leave the Mac with no settings at all.
+
+Never overlap profiles of different campaigns. They set different `CampaignId`
+values, and the Mac reads `CampaignId` together with `CampaignToken` and
+`UserEmail`.
+
+From the **all-in-one profile**:
+
+1. Remove the all-in-one profile.
+2. Add both profiles. AgenShield's extensions restart once.
+
+Never push the two profiles while the all-in-one profile is still on the Mac.
+
+## Sign people in from the profile
+
+The enrollment profile's settings can name each Mac's user, so people never see
+a sign-in page. The `UserEmail` key holds your MDM's own variable, which your
+MDM fills in for each Mac; the optional `DeviceName` key names the Mac in the
+Frontegg Portal. The enrollment profile you download already carries the
+variable where AgenShield knows it:
+
+| MDM                                                  | `UserEmail`                               | `DeviceName`    |
+| ---------------------------------------------------- | ----------------------------------------- | --------------- |
+| [Microsoft Intune](../../../deployment/mdm/macos/intune.mdx)     | `{{mail}}`                                | Left out        |
+| [Jamf Pro](../../../deployment/mdm/macos/jamf.mdx)               | `$EMAIL`                                  | `$COMPUTERNAME` |
+| [Jamf Now](../../../deployment/mdm/macos/jamf.mdx#jamf-now)      | Left out                                  | Left out        |
+| [Workspace ONE](../../../deployment/mdm/macos/workspace-one.mdx) | `{EmailAddress}`                          | Left out        |
+| [JumpCloud](../../../deployment/mdm/macos/jumpcloud.mdx)         | Left out                                  | Left out        |
+| [Mosyle](../../../deployment/mdm/macos/mosyle.mdx)               | Left out: add Mosyle's own once checked   | Left out        |
+| [Any other MDM](../../../deployment/mdm/macos/other-mdms.mdx)    | Left out: add your MDM's own once checked | Left out        |
+
+A value that still reads `{{mail}}`, `{EmailAddress}` or `$EMAIL` on a Mac is a
+variable your MDM could not fill for it, usually because its record has no user
+or no email. The Mac then keeps the normal sign-in.
+
+Everything else is on
+[Sign people in from the profile](../../../deployment/mdm/macos/user-identity.mdx): what
+each MDM needs, what the Mac does with the email, sign-in and removal, Macs
+enrolled with an explicit token, the limits, and how to check a Mac.
+
+## Allow a removal while an app is assigned
+
+On Workspace ONE, AgenShield refuses a removal while another AgenShield app is
+still assigned to the Mac, because that app would install it again at once. The
+optional boolean `AllowRemovalWhileAssigned` in the same settings domain,
+`com.frontegg.AgenShield`, set to `true`, lets such a removal go ahead. See
+[Allow a removal while an app is assigned](../../../deployment/mdm/macos/workspace-one.mdx#allow-a-removal-while-an-app-is-assigned).
+
+## Next
+
+<Columns cols={2}>
+  <Card title="Choose how to install" icon="route" href="../../../deployment/mdm/macos/choose-a-route.mdx">
+    The installer that goes with the two profiles.
+  </Card>
+  <Card title="Profile fails to install" icon="wrench" href="../../../troubleshoot/mdm-profile-fails-to-install.mdx">
+    What to check when a profile never lands.
+  </Card>
+</Columns>
