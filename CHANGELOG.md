@@ -9,6 +9,38 @@ Entries are grouped as **New** (features), **Improved** (enhancements), and
 
 ## Unreleased
 
+## v2026.12.0 - 2026-12-03
+
+### New
+
+- **macOS MDM deployment:** Added a unified deployment kit with silent installation and uninstall, automated cleanup, improved enrollment and re-enrollment, registration recovery, and Workspace ONE lifecycle safeguards.
+- **Agent Keychain protection:** Added granular macOS Keychain access policies for AI agents and their process chains, with endpoint and host-agent enforcement, trusted caller verification, and dedicated telemetry.
+- **Agent lifecycle monitoring:** Added observe-only monitoring of Claude Code and Codex CLI prompts, tool calls, results, permissions, and session events, with signed-policy controls and redacted telemetry.
+- **CLI tool inventory:** Added discovery of CLI tools available to AI agents, with policy-controlled telemetry and no local alerts.
+- **Policy distribution:** Added signed, CDN-based policy distribution for device cohorts with automatic fallback.
+
+### Improved
+
+- **Upgrade and network stability:** Reduced unnecessary network extension restarts, added automatic connectivity recovery, and improved upgrade progress reporting.
+- **Security notifications and telemetry:** Improved alert clarity, file-copy context, binary signing attribution, and enforcement reporting while protecting sensitive data.
+- **Daemon performance:** Reduced redundant policy broadcasts, optimized worker allocation, and moved blocking operations off the main execution path.
+- **Agent attribution and enforcement:** Improved persistent agent attribution and process-chain policy evaluation.
+- **Claude Code integration:** Improved certificate management through dedicated AgenShield-managed settings.
+- **Dashboard experience:** Eliminated unnecessary dashboard launches and improved authorization handling.
+
+### Fixed
+
+- **Agent self-protection:** Hardened privileged commands, credentials, trusted binaries, native code loading, and critical processes against unauthorized access and manipulation.
+- **Dynamic library injection:** Fixed environment-based injection detection and prevented sensitive values from appearing in logs.
+- **Network inspection and memory management:** Closed network inspection gaps, improved connection handling, and resolved memory retention issues.
+- **Policy enforcement:** Fixed emergency-disable race conditions, scoped process termination, and missing policy diagnostics.
+- **Claude Code settings protection:** Preserved user-managed settings, ownership, and permissions during installation and uninstall.
+- **Security status reporting:** Fixed inaccurate network filter and security extension status reporting in the CLI and Portal.
+
+_macOS (Apple Silicon / arm64) is the supported platform for this release._
+
+
+
 ## v2026.11.2 - 2026-11-22
 
 
