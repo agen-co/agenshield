@@ -118,6 +118,16 @@ for a campaign created after the removal can also bring the Mac back; see
 - **The message returns after a short time** — the device may have been removed
   again, or removed from a different organization than the token belongs to.
   Check with your administrator which organization the token was issued for.
+- **The Portal shows the Mac as active, but the Mac still says it was
+  removed** — the token was accepted and the Mac registered, but it is still
+  waiting for your organization's policy to apply, and it stays in this state
+  until it does. The progress indicator after entering the token may never
+  finish, and reopening the dashboard shows the token field again. Do not enter
+  the token again. On versions 2026.11.1 through 2026.12.0 a policy carrying an
+  unusually large agent definition could fail to apply on macOS; this was
+  corrected on the AgenShield service, and the Mac recovers on its own at its
+  next policy check, usually within a few minutes. If it has not recovered
+  within half an hour, escalate as described below.
 - **The dashboard cannot reach AgenShield at all** — that is a different
   problem; see [Collecting diagnostics](../troubleshoot/collecting-diagnostics.mdx).
 

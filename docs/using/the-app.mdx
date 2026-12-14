@@ -18,9 +18,11 @@ read-only reporting of this Mac — policy itself is managed centrally in the
 
 ## The menubar icon
 
-Always present once AgenShield is installed. The shield icon itself never
-changes — a small **status dot** next to it is the fastest answer to "is
-everything working right now?":
+Present once AgenShield is installed, unless your organization chose to hide it
+while nothing needs you (see
+[If your organization simplified the app](#if-your-organization-simplified-the-app)).
+The shield icon itself never changes — a small **status dot** next to it is the
+fastest answer to "is everything working right now?":
 
 | Dot       | Meaning                                                                                                               |
 | --------- | --------------------------------------------------------------------------------------------------------------------- |
@@ -96,6 +98,28 @@ Two things worth knowing about:
   [Collecting diagnostics](../troubleshoot/collecting-diagnostics.mdx).
 - **Updates** — shows the installed version and whether a newer release is
   available.
+
+## If your organization simplified the app
+
+Your administrator can choose how much AgenShield shows on your computer. Either
+choice changes only what you see: protection is the same.
+
+| Your organization chose | What you see                                                                                                                                                                                             |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Everything**          | The full dashboard and menubar described above. This is the default.                                                                                                                                     |
+| **What matters**        | Overview, Agents and Support only. Overview keeps what needs attention, your agents, blocked actions and alerts. A note says the view was set by your organization.                                      |
+| **Status only**         | One small status window instead of the dashboard: whether this computer is protected, the last blocked action, anything you need to fix, your sign-in, who manages the device, and diagnostics and help. |
+
+Pages your organization hid are not available in that view; a link to one opens
+Overview instead. Fixes, sign-in, update prompts, diagnostics and support stay
+available in every view.
+
+Your administrator can also **hide the menubar icon while healthy** (on Windows,
+the system tray icon). AgenShield keeps running and protecting the computer.
+The icon comes back on its own whenever you need to act — for example to approve
+a macOS permission, sign in, or fix network inspection — and hides again once
+that is done. To open AgenShield while the icon is hidden, launch it from
+Spotlight or the Applications folder (on Windows, from the Start menu).
 
 ## What the app does not do
 

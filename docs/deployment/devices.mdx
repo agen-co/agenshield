@@ -70,17 +70,45 @@ rules, no matter what the Frontegg Portal shows centrally.
 **Endpoint** is the column to watch during an upgrade — mixed versions here are
 normal mid-rollout and should converge.
 
+### Install progress
+
+While a Mac is still setting up, a second line under its status names the stage
+it is at and what it is waiting for, for example
+**Security extensions · Waiting for the user**. The line disappears once the Mac
+is fully set up. A Mac moves through these stages in order and sits at the first
+one it has not finished:
+
+| Stage                      | Finished when                                                             |
+| -------------------------- | ------------------------------------------------------------------------- |
+| **Applying policy**        | The Mac applied your organization's policy for the first time             |
+| **Security extensions**    | The security extension and the network extension are approved and running |
+| **Network protection**     | Network filtering is configured and running                               |
+| **Inspection certificate** | macOS trusts your organization's AgenShield certificate                   |
+| **Protecting**             | Every stage above is finished and protection is on                        |
+
+Inside a stage the Mac is **In progress** (AgenShield is working on it),
+**Waiting for the user** (an approval or a sign-in on the Mac), or
+**Needs your attention** (for example, an MDM policy that blocks the
+extensions). The device's **Overview** tab shows the same stages with the time
+each was reached, and a campaign's detail counts its devices as protecting,
+waiting for the user, in progress, or blocked.
+
+Progress starts with the Mac's first report after it enrolls, and follows it
+within about half a minute. A Mac whose install failed before it enrolled does
+not appear yet: see
+[Install succeeds but the device never enrolls](../troubleshoot/install-succeeds-but-device-never-enrolls.mdx).
+
 ## A single device
 
 Click any row. The detail view is the answer to "what is this Mac doing, and is
 it healthy?":
 
-| Tab           | What you get                                                                                                         |
-| ------------- | -------------------------------------------------------------------------------------------------------------------- |
-| **Overview**  | Health, versions, extension status, the campaign it enrolled through, and — with a connected MDM — its Intune record |
-| **Activity**  | Everything this Mac's agents did, and the decision on each action                                                    |
-| **Policies**  | The rules currently in force on this device                                                                          |
-| **Resources** | The skills, connectors, and other resources its agents have loaded                                                   |
+| Tab           | What you get                                                                                                                           |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| **Overview**  | Health, install progress, versions, extension status, the campaign it enrolled through, and — with a connected MDM — its Intune record |
+| **Activity**  | Everything this Mac's agents did, and the decision on each action                                                                      |
+| **Policies**  | The rules currently in force on this device                                                                                            |
+| **Resources** | The skills, connectors, and other resources its agents have loaded                                                                     |
 
 This is the view to open when a developer reports "AgenShield blocked me" — the
 Activity tab shows the exact action and the rule that decided it.

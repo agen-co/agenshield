@@ -19,6 +19,7 @@ the table, then read that section.
 | Setup keeps showing **Trust the AgenShield certificate**         | [Certificate not trusted](#certificate-not-trusted)                                         |
 | Right after a managed install it is **not trusted** for a minute | [Briefly not trusted after a managed install](#briefly-not-trusted-after-a-managed-install) |
 | The menu bar shows **Root CA: installed (not trusted)**          | [Certificate not trusted](#certificate-not-trusted)                                         |
+| The menu bar shows **Root CA: being set up**, with no button     | [Certificate being set up on a managed Mac](#certificate-being-set-up-on-a-managed-mac)     |
 | It started after an update that ran overnight                    | [Certificate not trusted](#certificate-not-trusted)                                         |
 | The menu bar shows **Root CA: trusted for your account only**    | [Trusted for your account only](#trusted-for-your-account-only)                             |
 | The menu bar has no **Trust Certificate** action                 | [Certificate not trusted](#certificate-not-trusted)                                         |
@@ -51,6 +52,36 @@ certificate.
 
 If the menu bar still says **not trusted** five minutes after the install, see
 [Certificate not trusted](#certificate-not-trusted).
+
+Releases after `2026.12.0` show **Root CA: being set up** during the move
+instead, with no **Trust Certificate** button: see the next section.
+
+## Certificate being set up on a managed Mac
+
+On releases after `2026.12.0`, a Mac whose MDM profile delivers your
+organization's root certificate shows **Root CA: being set up** in the menu bar
+while the certificate issued for it under that root is on its way. There is no
+**Trust Certificate** button, and the Frontegg Portal shows the device as
+**Certificate · In progress**.
+
+**What it means.** Your MDM profile already makes macOS trust your
+organization's root, so the certificate on its way needs no trust from anyone,
+and no administrator password prompt is expected. Until it arrives, encrypted
+traffic is not inspected; connections keep working, and everything else is
+enforced as usual.
+
+**What to do.** Wait for it. Do not trust a certificate by hand, with the
+commands on this page or in Keychain Access: that raises the administrator
+prompt the profile exists to avoid, for a certificate that is replaced when
+yours arrives. The certificate is issued only while the Mac is unlocked, so a
+Mac deployed while nobody was at it finishes after someone signs in (see
+[Network inspection is not active after a managed install](../troubleshoot/network-inspection-not-active-after-managed-install.mdx)).
+
+**When to escalate.** Check that the MDM profile is still installed (System
+Settings → General → Device Management). If it is, and the menu bar still shows
+**being set up**, or the Portal still shows **Certificate · In progress**, a few
+minutes after someone unlocked the Mac, contact support with a diagnostic bundle
+([Collecting diagnostics](../troubleshoot/collecting-diagnostics.mdx)).
 
 ## The two commands, if you already know what you are doing
 

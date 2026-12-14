@@ -10,7 +10,10 @@ description: 'After a managed deployment, network inspection stays inactive and 
 A Mac was enrolled through your MDM and AgenShield installed successfully, but:
 
 - the menubar shows **Root CA: finishing setup** (older versions said
-  _Not generated_), and there is no button to trust anything;
+  _Not generated_), and there is no button to trust anything. On releases
+  after `2026.12.0`, a Mac whose MDM profile delivers your organization's root
+  certificate shows **Root CA: being set up** instead, and the Frontegg Portal
+  shows it as **Certificate · In progress**;
 - inspected connections are not being inspected;
 - everything else looks healthy — the device appears in the Frontegg Portal,
   policy is syncing, and process controls are working normally.
@@ -33,8 +36,14 @@ be created. So on a freshly deployed Mac the certificate is deferred, not failed
 **Sign in to the Mac.** AgenShield notices and finishes the setup within about a
 minute — you do not need to reinstall, re-enrol, or run anything.
 
-macOS will ask for an administrator password once, to add the new certificate to
-the system trust store. That prompt is expected and appears only the first time.
+If your MDM profile delivers your organization's root certificate, no password
+prompt appears: the certificate issued for this Mac chains to that root, which
+macOS already trusts. Wait for it rather than trusting a certificate by hand —
+see [Certificate being set up on a managed Mac](../troubleshoot/certificate-issues.mdx#certificate-being-set-up-on-a-managed-mac).
+
+If your profile does not deliver a root, macOS asks for an administrator
+password once, to add the new certificate to the system trust store. That prompt
+is expected and appears only the first time.
 
 If the Mac is normally used by someone, nothing else is needed: this resolves the
 first time they sit down at it.
@@ -58,9 +67,11 @@ Contact support with a diagnostic bundle
 
 - the root CA line still does not read **Trusted** a few minutes after signing
   in; or
-- it reverts to **Finishing setup** after having been trusted; or
-- you are prompted for the administrator password on more than one occasion for
-  the same Mac (see
+- it reverts to **Finishing setup** or **Being set up** after having been
+  trusted; or
+- your MDM profile delivers your organization's root and you are prompted for
+  an administrator password at all, or it does not and you are prompted on more
+  than one occasion for the same Mac (see
   [Certificate problems](../troubleshoot/certificate-issues.mdx)).
 
 For Macs deployed to a shared or unattended role that nobody signs in to, tell
