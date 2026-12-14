@@ -9,6 +9,32 @@ Entries are grouped as **New** (features), **Improved** (enhancements), and
 
 ## Unreleased
 
+## v2026.12.1 - 2026-12-14
+
+
+### New
+
+- **Cursor IDE Agent sessions can be captured on macOS.** When agent capture is enabled, AgenShield now records supported local Cursor IDE Agent prompts, tool requests and results, lifecycle events, and subagent activity with on-device redaction. The capture path is observe-only and separate from policy enforcement; Cursor CLI, hosted Cursor sessions, and Windows capture are unchanged.
+- **Admin-initiated upgrades are more durable and controllable.** Signed upgrade orders now wait for a ready Mac, let the local user start or postpone when allowed, accept cancellation or replacement before installation starts, verify the installed version and extensions, and report readiness and results back to the cloud.
+
+### Improved
+
+- **Agent resource scans use less memory and read less unused data.** AgenShield now hashes large resource files in small chunks and avoids reading file bodies that are not needed for inventory or retry delivery, reducing startup scan memory spikes and avoiding unused file contents in retry queues.
+- **Customer documentation now covers install progress and simplified app views.** Admins and users can find clearer guidance for device setup stages, user-action states, reduced dashboard modes, and hidden menubar behavior.
+
+### Fixed
+
+- **Large agent catalogs no longer block policy delivery.** When an agent profile grows beyond macOS enforcement limits, AgenShield now fits the profile consistently, preserves policy delivery, and retries failed bundle writes instead of treating them as complete.
+- **Newer upgrade requests replace pending older ones.** If an admin sends a newer upgrade while an earlier update is still counting down, the device now switches to the newer request instead of refusing it and installing the older version.
+- **Certificate trust prompts only appear when manual trust is needed.** MDM-managed Macs waiting for a device certificate now show a setup-in-progress state instead of offering a Trust Certificate action that cannot fix the issue.
+- **Deleted agent resources no longer linger in the cloud catalog.** When workspaces, user-level resources, or denied resources are removed, AgenShield now reports the removal reason to the cloud and retries delivery, so admins see an accurate inventory instead of stale active entries.
+- **Dashboard access is correctly refused inside agent sessions.** When AgenShield blocks a dashboard launch from inside an AI agent session, the app now receives the refusal reason and closes instead of retrying or opening a window.
+- **Network inspection diagnostics are more precise.** AgenShield now matches each network flow to the proxy claim for that exact flow, so a different connection from the same agent no longer masks an uninspected one. Direct IP-address flows also include an explicit reason when they are left uninspected.
+
+_macOS (Apple Silicon / arm64) is the supported platform for this release. Windows support is in alpha and not yet available for production use._
+
+
+
 ## v2026.12.0 - 2026-12-03
 
 ### New
